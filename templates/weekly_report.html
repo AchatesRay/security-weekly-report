@@ -429,6 +429,8 @@ html.reader-open,body.reader-open{overflow:hidden}
   .deck-full{display:none}
   .deck-short{display:inline}
   .meta-row{margin-top:14px;justify-content:flex-start;gap:0 14px;font-size:9.5px}
+  .meta-tools{display:inline-flex;margin-left:auto;padding-left:0;border-left:0}
+  .meta-tools .icon-btn{width:28px;height:28px}
   .workspace{display:block;height:auto;background:var(--paper)}
   .list-pane{width:auto;height:auto;display:block;border-right:0}
   .pane-head{padding:22px 20px 8px;border-bottom:0}
@@ -436,7 +438,7 @@ html.reader-open,body.reader-open{overflow:hidden}
   .pane-head p{font-size:10.5px}
   .pane-hint{display:none}
   .filterbar{
-    position:sticky;top:var(--bar-h);z-index:40;background:var(--bar-bg);
+    position:sticky;top:0;z-index:40;background:var(--bar-bg);
     backdrop-filter:blur(20px) saturate(180%);-webkit-backdrop-filter:blur(20px) saturate(180%);
     border-top:1px solid var(--line);border-bottom:1px solid var(--line);
   }
@@ -489,16 +491,6 @@ html.reader-open,body.reader-open{overflow:hidden}
 </style>
 </head>
 <body>
-
-<header class="topbar">
-  <div class="topbar-inner">
-    <a class="brand" href="#" id="brandLink" aria-label="回到顶部"><span class="brand-dot"></span><span>安全简报</span></a>
-    <div class="topbar-right">
-      <span class="top-date tnum" id="topDate">{{ week_str }}</span>
-      <button class="icon-btn js-theme" id="themeBtn" type="button" aria-label="切换深色模式"></button>
-    </div>
-  </div>
-</header>
 
 <header class="issue-head">
   <div class="issue-left">
@@ -707,7 +699,7 @@ BRIEF.items = _allItems;
   /* ── 刊头 ─────────────────────────────────────────── */
   (function fillMasthead(){
     var m = D.meta;
-    $('#topDate').textContent = m.edition.replace(/-/g, '.') + ' ' + m.weekday;
+    if ($('#topDate')) $('#topDate').textContent = m.edition.replace(/-/g, '.') + ' ' + m.weekday;
     $('#kicker').textContent = 'SECURITY BRIEFING · NO.' + String(m.week).padStart(3, '0');
     $('#issueWeek').textContent = '第 ' + m.week + ' 周';
     $('#statSources').textContent = m.sources;
@@ -726,11 +718,42 @@ BRIEF.items = _allItems;
   var _favBusy = false;
   var _favByUrl = {};          // url => 收藏元信息
   var _favUrlToId = {};        // url => 报告条目 id
+  var _favById = {};           // id => 报告条目或收藏专用条目
+  var _favSynthetic = {};      // url => 不在当前报告里的收藏条目
+  var _favDetailFetch = {};    // favorite id => Promise
   D.items.forEach(function(x){ if (x.url) _favUrlToId[x.url] = x.id; });
   function favCount(){ return Object.keys(_favByUrl).length; }
   function favOf(id){
-    var item = id && byId[id];
+    var item = id && (byId[id] || _favById[id]);
     return item && item.url ? (_favByUrl[item.url] || null) : null;
+  }
+  function _catIndexForCategory(category){
+    var prefix = (category || '').slice(0, 1);
+    for (var i = 0; i < D.categories.length; i++) {
+      if (D.categories[i].prefix === prefix) return D.categories[i].i;
+    }
+    return -1;
+  }
+  // 收藏可能来自更早的窗口，不一定还在当期 120 条里。为这类收藏
+  // 构造一个“收藏专用条目”，列表用元信息、正文走 /api/favorites/<id>。
+  function _makeFavoriteItem(it){
+    var date = (it.published_date || it.saved_at || '').slice(0, 10);
+    return {
+      id: 'fav:' + it.id, item_id: 'fav:' + it.id,
+      _favoriteId: it.id, _favorite: true, _detailLoaded: false,
+      url: it.url || '', title: it.title || '',
+      summary: it.ai_summary || it.summary || '',
+      ai: it.ai_summary || '', kind: '',
+      source: it.source_name || '', source_name: it.source_name || '',
+      date: date, published_date: it.published_date || '',
+      type: it.content_type || '', content_type: it.content_type || '',
+      stype: it.source_type || '', source_type: it.source_type || '',
+      cat: _catIndexForCategory(it.category), category: it.category || '未分类',
+      hue: it.source_hue || 210,
+      score: it.confidence_score || 0, raw: it.raw_score || 0, bd: {},
+      ft: true, dup: 0, dec: 'accepted', filter_decision: 'accepted',
+      saved_at: it.saved_at || '', tags: it.tags || it.auto_tags || []
+    };
   }
   function isFav(id){ return !!favOf(id); }
   function _favApi(method, url, body){
@@ -774,16 +797,37 @@ BRIEF.items = _allItems;
   function loadFavoriteState(){
     if (!_favEnabled) { _favLoaded = false; updateFavUI(); return; }
     _favApi('GET', '/api/favorites').then(function(data){
-      _favByUrl = {};
-      (data.items || []).forEach(function(it){ if (it.url) _favByUrl[it.url] = it; });
+      _favByUrl = {}; _favById = {}; _favSynthetic = {};
+      (data.items || []).forEach(function(it){
+        if (!it.url) return;
+        _favByUrl[it.url] = it;
+        var reportId = _favUrlToId[it.url];
+        var reportItem = reportId ? byId[reportId] : null;
+        if (reportItem) {
+          _favById[reportItem.id] = reportItem;
+        } else {
+          var synthetic = _makeFavoriteItem(it);
+          _favSynthetic[it.url] = synthetic;
+          _favById[synthetic.id] = synthetic;
+        }
+      });
       _favLoaded = true;
       updateFavUI();
+      if (state.filter === 'saved') {
+        renderIndex();
+        if (isDesktop()) {
+          if (state.current && state.list.some(function(x){ return x.id === state.current.id; })) {
+            markActive(state.current.id);
+            renderDetailPane(state.current);
+          } else selectFirst();
+        }
+      }
     }).catch(function(){
       _favEnabled = false; _favLoaded = false; updateFavUI();
     });
   }
   function toggleFav(id){
-    var item = id && byId[id];
+    var item = id && (byId[id] || _favById[id]);
     if (!item) return;
     if (!_favEnabled) { toast('收藏需要从管理后台打开报告'); return; }
     if (!_favLoaded || _favBusy) return;
@@ -848,8 +892,17 @@ BRIEF.items = _allItems;
     }
     if (k === 'review') return reviews.slice();
     if (k === 'saved') {
-      return D.items.filter(function(x){ return isFav(x.id); })
-        .sort(function(a,b){ return (b.date || '').localeCompare(a.date || ''); });
+      var out = [];
+      Object.keys(_favByUrl).forEach(function(url){
+        var reportId = _favUrlToId[url];
+        var item = reportId ? byId[reportId] : _favSynthetic[url];
+        if (item && out.indexOf(item) < 0) out.push(item);
+      });
+      return out.sort(function(a,b){
+        var av = (_favByUrl[a.url] || {}).saved_at || a.date || '';
+        var bv = (_favByUrl[b.url] || {}).saved_at || b.date || '';
+        return bv.localeCompare(av);
+      });
     }
     var i = parseInt(k.split(':')[1], 10);
     return accepted.filter(function(x){ return x.cat === i; });
@@ -1184,6 +1237,22 @@ BRIEF.items = _allItems;
   function ensureDetail(item, cb){
     if (!item) { cb(item); return; }
     if (item._detailLoaded || item.html) { cb(item); return; }
+    // 不在当期报告里的收藏：正文从收藏快照接口取，不能去找分类 JSON
+    if (item._favoriteId) {
+      var fid = item._favoriteId;
+      function favDone(){
+        if (!item._detailLoaded) item._detailLoaded = true;
+        cb(item);
+      }
+      if (_favDetailFetch[fid]) { _favDetailFetch[fid].then(favDone, favDone); return; }
+      _favDetailFetch[fid] = fetch('/api/favorites/' + encodeURIComponent(fid), { credentials:'same-origin' })
+        .then(function(r){ if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
+        .then(function(data){ if (data && data.item) _mergeDetail(item, data.item); })
+        .catch(function(){})
+        .then(function(){ _favDetailFetch[fid] = null; });
+      _favDetailFetch[fid].then(favDone, favDone);
+      return;
+    }
     var catKey = item.dec === 'review' ? 'review' : String(item.cat);
     function done(){
       var bucket = _detailCache[catKey] || {};
@@ -1239,7 +1308,7 @@ BRIEF.items = _allItems;
     }
   }
   function selectItem(id, opts){
-    var item = byId[id];
+    var item = byId[id] || _favById[id];
     if (!item) return;
     state.current = item;
     closeAnnoPops();
@@ -1308,7 +1377,7 @@ BRIEF.items = _allItems;
   }
   function openReader(id){
     if (isDesktop()) { selectItem(id); return; }
-    var item = byId[id];
+    var item = byId[id] || _favById[id];
     if (!item) return;
     showReader(item, { push: !document.body.classList.contains('reader-open') });
   }
@@ -1490,11 +1559,12 @@ BRIEF.items = _allItems;
   }
   function renderAnnoState(){
     var st = _annoItemState(state.current);
+    var canAnno = !!state.current && !state.current._favorite;
     var entryLabel = st ? (st.verdict === 'accept' ? '已标记为值得收录' : '已标记为不该收录') : '标记本篇';
-    $$('.tool-wrap').forEach(function(w){ w.style.display = _annoOn ? '' : 'none'; });
+    $$('.tool-wrap').forEach(function(w){ w.style.display = (_annoOn && canAnno) ? '' : 'none'; });
     $$('.js-anno-btn').forEach(function(b){
       b.textContent = st ? '已标记' : '标记';
-      b.disabled = !state.current || !_annoOn;
+      b.disabled = !canAnno || !_annoOn;
       b.classList.toggle('on', !!st);
       b.setAttribute('aria-label', entryLabel);
     });
