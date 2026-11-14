@@ -37,6 +37,7 @@
 | 位置 | 操作 |
 |---|---|
 | 桌面详情条 | 「标记」按钮展开菜单：值得收录 / 不该收录（再选原因）/ 撤销标记 |
+| 不该收录的原因 | 4 个具体原因点一下即存；选「其他」会展开输入框，填写后点「保存」（`Enter` 提交、`Shift+Enter` 换行） |
 | 移动阅读层底栏 | 同上；菜单在底栏上方展开 |
 | 待复核条目 | 判定同样有效，`baseline` 记为 `review`，用于区分「误收」与「漏收」 |
 | 重复点击 | **再次点击同一判定不会改变状态**（幂等，2026-11-14 起）；撤销请点「撤销标记」或按 `U` |
@@ -49,17 +50,23 @@
 
 | 代码 | 标签 | 对应打分/配置里的旋钮 |
 |---|---|---|
-| `commercial` | 商业/厂商宣传 | `quality.commercial_penalty_max`、发布稿封顶、商业负向词 |
-| `off_topic` | 与安全无关 | 负向过滤、强词权重 |
 | `ai_hollow` | AI 空泛 | `ambiguity_rules.standalone_score`、① 类主题权重 |
-| `shallow` | 太浅/无新增 | `quality.depth_bonus_max`、深度门槛 |
-| `duplicate` | 重复/转载 | `dedup.similarity_threshold`、正文指纹 |
-| `stale` | 过时/旧闻 | `dedup.max_days`、`report.rolling.window_days` |
+| `shallow` | 太浅/无新增 | `quality.depth_bonus_max`、深度门槛、摘要质量 |
 | `source_noise` | 信源噪音 | `quality.source_tiers`、单源配额 |
-| `cve_noise` | 漏洞详情，不关注 | ③ 类主题权重、内容类型系数 |
+| `cve_noise` | 漏洞详情，不关注 | `scoring_keywords.json` 的 `content_caps`、③ 类主题权重 |
+| `other` | 其他 | 无固定旋钮；必须带 `note`，人工归纳后再决定是否立规则 |
 
 `reject` 必须带原因；前端提供「不说明原因」兜底（保存为 `unspecified`）。
 不建议多选原因：多选会让"这条为什么被否"归因模糊，反而不利于调规则。
+
+**2026-11-14 按真实使用收敛**：生产 14 个 reject 事件里 `cve_noise` 占 7、`shallow` 占 2，
+`commercial`/`off_topic` 各 1 且都是误点，`duplicate`/`stale` 从未使用。因此原因表从 8 个
+降为 4 个具体原因 + `other`，长尾判断走自由填写。
+
+**历史代码不再接受新写入，但保留中文显示名**：`commercial` → 商业/厂商宣传、
+`off_topic` → 与安全无关、`duplicate` → 重复/转载、`stale` → 过时/旧闻。
+映射表在 `pipeline/annotations.py::LEGACY_REASON_LABELS`，由 `GET /api/annotations`
+以 `legacy_labels` 下发；历史 JSONL 不做任何改写。
 
 ## 4 数据格式
 
@@ -69,13 +76,14 @@
 
 | 字段 | 说明 |
 |---|---|
-| `v` | 结构版本（当前 1） |
+| `v` | 结构版本（当前 2；`v=1` 的旧记录没有 `note` 字段） |
 | `id` | 事件编号 |
 | `ts` | 本机时区 ISO 时间 |
 | `annotator` | 登录用户名；未启用认证时为 `local` |
 | `item_id` | 报告条目的稳定主键（URL 哈希） |
 | `verdict` | `accept` / `reject` / `clear` |
 | `reason` | 原因代码；`reject` 无原因时为 `unspecified` |
+| `note` | 仅 `reason=other` 时存在，自由填写的原因，≤120 字 |
 | `baseline` | 标注时规则的判定：`accepted` / `review`（用于区分"误收"与"漏收"） |
 | `snapshot` | 标题、链接、信源、分类、日期、当时分数、评分拆解、命中词、摘要 |
 
@@ -85,7 +93,7 @@
 
 | 方法 | 路径 | 说明 |
 |---|---|---|
-| GET | `/api/annotations` | 当前生效标注列表 + 原因表 + 当天计数 + 标注人 |
+| GET | `/api/annotations` | 当前生效标注列表 + 原因表 + 旧原因中文名（`legacy_labels`）+ 当天计数 + 标注人 |
 | POST | `/api/annotations` | 新增标注（`accept` / `reject` / `clear`） |
 | GET | `/api/annotations/export?month=YYYY-MM` | 导出 JSONL（缺省导出全部月份） |
 

@@ -321,14 +321,15 @@ python scripts/scoring_golden_test.py --update   # 仅在人工确认后重写�
 
 - **入口**：登录后打开报告页即显示，无需 URL 参数（`?annotate=0` 可临时关闭）
 - **不改报告**：标注只是证据，不会把条目撤下或置顶，当天报告不受影响
-- **8 个原因**：商业稿、非安全、AI 空泛、太浅、重复、过时、信源噪音、漏洞详情不关注，
-  每个都对应一个可调项（商业惩罚、伞形词规则、深度加分、去重阈值、信源等级、③ 类权重……）
+- **5 个原因**：AI 空泛、太浅/无新增、信源噪音、漏洞详情不关注，外加「其他」自由填写
+  （每个具体原因都对应一个可调项：伞形词规则、深度加分、信源等级、`content_caps` 封顶……）
+- **历史原因**：商业稿/非安全/重复/过时已停止新写入，但旧记录仍按中文名回显
 - **随行快照**：`data/state/annotations/annotations-YYYY-MM.jsonl` 只追加不改写，
   撤销也写事件；报告数据 14 天清理后仍能复盘
 
 | 方法 | 路径 | 说明 |
 |---|---|---|
-| GET | `/api/annotations` | 生效标注 + 原因表 + 当天计数 |
+| GET | `/api/annotations` | 生效标注 + 原因表 + 旧原因中文名 + 当天计数 |
 | POST | `/api/annotations` | 新增标注（`accept` / `reject` / `clear`） |
 | GET | `/api/annotations/export?month=YYYY-MM` | 导出 JSONL |
 

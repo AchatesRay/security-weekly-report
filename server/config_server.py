@@ -1213,6 +1213,7 @@ class ConfigHandler(http.server.SimpleHTTPRequestHandler):
             "ok": True,
             "annotator": self._annotator_name(),
             "reasons": _ANNOTATIONS.reasons(),
+            "legacy_labels": _ANNOTATIONS.legacy_labels(),
             "today": _ANNOTATIONS.today_counts(),
             "total": len(items),
             "items": items,

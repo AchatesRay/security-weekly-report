@@ -8,6 +8,9 @@
   无法复盘，因此把标题/信源/当时的评分拆解一起存下来。
 - **放 data/state/annotations/**。data/ 根目录会在每次开跑被清空。
 - **不参与管道**。标注只是调规则的依据，任何时候都不影响当天报告。
+- **原因表只保留高频项**。2026-11-14 按使用数据收敛为 4 个具体原因 + ``other``
+  （自由填写）；低频的 commercial/off_topic/duplicate/stale 停止新写入，但保留
+  中文显示名，历史事件照常可读。
 """
 
 from __future__ import annotations
@@ -22,19 +25,11 @@ from pathlib import Path
 
 # 原因白名单：每个标签都必须能对应到打分/配置里的一个可调项，
 # 否则标注只会变成"情绪记录"，没法指导改规则。
+#
+# 2026-11-14 按真实使用数据收敛：14 个 reject 事件里 cve_noise 占 7、shallow 占 2，
+# AI 空泛/信源噪音各 1，而 commercial/off_topic/duplicate/stale 合计 2 次且都是误点。
+# 低频项不再占首屏；长尾判断走 ``other`` 自由填写，定期归纳后再决定是否立规则。
 REASONS: list[dict] = [
-    {
-        "code": "commercial",
-        "label": "商业/厂商宣传",
-        "hint": "产品发布、融资、榜单、案例包装",
-        "rule": "commercial_penalty / 发布稿封顶 / 商业负向词",
-    },
-    {
-        "code": "off_topic",
-        "label": "与安全无关",
-        "hint": "只是沾了安全词，实际是其它领域",
-        "rule": "负向过滤 / 强词权重",
-    },
     {
         "code": "ai_hollow",
         "label": "AI 空泛",
@@ -44,20 +39,8 @@ REASONS: list[dict] = [
     {
         "code": "shallow",
         "label": "太浅/无新增",
-        "hint": "通稿式复述，没有技术细节或新信息",
+        "hint": "通稿复述、二手转述，只有结论没有细节",
         "rule": "depth_bonus / 深度门槛",
-    },
-    {
-        "code": "duplicate",
-        "label": "重复/转载",
-        "hint": "同文多篇，或与已收条目实质相同",
-        "rule": "dedup 阈值 / 正文指纹",
-    },
-    {
-        "code": "stale",
-        "label": "过时/旧闻",
-        "hint": "非近期事件，或已被后续进展覆盖",
-        "rule": "max_days / 滚动窗口",
     },
     {
         "code": "source_noise",
@@ -68,11 +51,28 @@ REASONS: list[dict] = [
     {
         "code": "cve_noise",
         "label": "漏洞详情，不关注",
-        "hint": "逐条 CVE 通报，只有编号与影响版本",
-        "rule": "③ 类权重 / 内容类型系数",
+        "hint": "逐条 CVE 通报、补丁星期二/漏洞扫描汇总，只有编号与影响版本",
+        "rule": "content_caps 封顶 / ③ 类权重",
+    },
+    {
+        "code": "other",
+        "label": "其他",
+        "hint": "一句话说明，最长 120 字",
+        "rule": "人工归纳（暂无固定旋钮）",
     },
 ]
 REASON_CODES = {r["code"] for r in REASONS}
+
+# 历史原因代码：停止新写入，但旧事件仍要能显示中文名，
+# 否则前端会把这些 code 原样吐给用户（如 "commercial"）。
+LEGACY_REASON_LABELS: dict[str, str] = {
+    "commercial": "商业/厂商宣传",
+    "off_topic": "与安全无关",
+    "duplicate": "重复/转载",
+    "stale": "过时/旧闻",
+}
+
+NOTE_MAX_CHARS = 120
 VERDICTS = ("accept", "reject", "clear")
 BASELINES = ("accepted", "review")
 
@@ -140,13 +140,20 @@ class AnnotationStore:
         if verdict == "reject" and not reason:
             reason = "unspecified"
 
+        # 自由填写只对 "other" 有意义；其它原因的 note 一律忽略，避免脏字段。
+        note = ""
+        if reason == "other":
+            note = _clean(payload.get("note"), NOTE_MAX_CHARS)
+            if not note:
+                raise ValueError("选择「其他」时请填写具体原因")
+
         baseline = _clean(payload.get("baseline"), 16)
         if baseline and baseline not in BASELINES:
             raise ValueError("baseline 必须是 accepted / review")
 
         now = datetime.now(timezone.utc).astimezone()
         record = {
-            "v": 1,
+            "v": 2,
             "id": uuid.uuid4().hex[:12],
             "ts": now.isoformat(timespec="seconds"),
             "annotator": _clean(annotator, 40) or "me",
@@ -156,6 +163,8 @@ class AnnotationStore:
             "baseline": baseline,
             "snapshot": self._snapshot(payload.get("snapshot")),
         }
+        if note:
+            record["note"] = note
         line = json.dumps(record, ensure_ascii=False, separators=(",", ":"))
         path = self._path(now.strftime("%Y-%m"))
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -278,6 +287,11 @@ class AnnotationStore:
     @staticmethod
     def reasons() -> list[dict]:
         return [dict(r) for r in REASONS]
+
+    @staticmethod
+    def legacy_labels() -> dict[str, str]:
+        """已停用的旧原因 code → 中文名，仅供历史事件回显。"""
+        return dict(LEGACY_REASON_LABELS)
 
 
 def default_store_dir() -> Path:

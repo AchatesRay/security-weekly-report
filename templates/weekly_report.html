@@ -116,7 +116,14 @@ svg{display:block}
 .anno-chip small{font-size:9px;line-height:1.35;color:var(--faint);font-weight:400}
 .anno-chip:hover small{color:var(--muted)}
 .anno-chip-plain{color:var(--muted);font-size:10px}
-#annoPop{position:fixed;z-index:210;min-width:190px;max-width:min(280px,86vw);padding:6px;background:var(--reader-bg);border:1px solid var(--line);border-radius:11px;box-shadow:0 18px 44px rgba(0,0,0,.2);display:none}
+.anno-other{display:none;padding:2px 9px 4px}
+.anno-other.show{display:block}
+.anno-other textarea{width:100%;box-sizing:border-box;min-height:54px;resize:vertical;padding:6px 7px;border:1px solid var(--line);border-radius:6px;background:var(--paper);color:var(--ink-2);font:inherit;font-size:11px;line-height:1.55}
+.anno-other textarea:focus{outline:none;border-color:var(--accent)}
+.anno-other-save{display:inline-block!important;width:auto!important;margin-top:5px;padding:4px 12px!important;border:1px solid var(--line)!important;border-radius:6px!important;background:var(--paper-2)!important;font-size:10px!important;color:var(--accent)!important}
+.anno-other-save:disabled{opacity:.45;cursor:not-allowed}
+@media(max-width:960px){.anno-other textarea{font-size:16px}.anno-other-save{font-size:12px!important}}
+#annoPop{position:fixed;z-index:210;min-width:190px;max-width:min(280px,86vw);max-height:calc(100vh - 16px);overflow-y:auto;padding:6px;background:var(--reader-bg);border:1px solid var(--line);border-radius:11px;box-shadow:0 18px 44px rgba(0,0,0,.2);display:none}
 #annoPop.show{display:block}
 [data-theme="dark"] #annoPop{background:#1c1c20;border-color:#36363c;box-shadow:0 18px 44px rgba(0,0,0,.6)}
 .anno-pop-foot{padding:5px 9px 3px;font-size:9px;color:var(--faint);border-top:1px solid var(--line-2);margin-top:3px}
@@ -1425,10 +1432,12 @@ BRIEF.items = _allItems;
     if (new URLSearchParams(location.search).get('annotate') === '0') _annoOn = false;
   } catch(e) {}
   var _annoReasons = [];
+  var _annoLegacy = {};        // 已停用的旧原因 code => 中文名，仅用于历史回显
   var _annoMap = {};           // item_id => 当前生效标注
   var _annoToday = { total: 0 };
   var _annoBusy = false;
   var _annoPopItem = null;
+  var _annoPopAnchor = null;
   var _annoPopBound = false;
   function _annoApi(method, url, body){
     var opts = { method: method, credentials:'same-origin', headers:{ 'X-Requested-With':'XMLHttpRequest' } };
@@ -1445,6 +1454,7 @@ BRIEF.items = _allItems;
     for (var i = 0; i < _annoReasons.length; i++) {
       if (_annoReasons[i].code === code) return _annoReasons[i].label;
     }
+    if (_annoLegacy[code]) return _annoLegacy[code];
     return code === 'unspecified' ? '未说明' : code;
   }
   function _annoItemState(item){
@@ -1475,30 +1485,69 @@ BRIEF.items = _allItems;
     }
     var html = '<div class="anno-pop-title">这条为什么不该收？（点一下即保存）</div>';
     _annoReasons.forEach(function(r){
+      if (r.code === 'other') return;   // 「其他」单独渲染，先展开输入框
       html += '<button type="button" class="anno-chip" data-reason="' + esc(r.code) + '">'
         + esc(r.label) + '<small>' + esc(r.hint || '') + '</small></button>';
     });
+    html += '<button type="button" class="anno-chip" data-reason="other">其他'
+      + '<small>填写一句具体原因（120 字内）</small></button>';
+    html += '<div class="anno-other"><textarea maxlength="120" rows="3"'
+      + ' placeholder="例如：某州隐私立法，跟国内读者无关"></textarea>'
+      + '<button type="button" class="anno-other-save" disabled>保存</button></div>';
     html += '<button type="button" class="anno-chip anno-chip-plain" data-reason="">不说明原因</button>';
     pop.innerHTML = html;
     if (!_annoPopBound) {
       _annoPopBound = true;
       pop.addEventListener('click', function(e){
+        var save = e.target.closest ? e.target.closest('.anno-other-save') : null;
+        if (save) {
+          var ta = pop.querySelector('.anno-other textarea');
+          var note = ((ta && ta.value) || '').trim();
+          if (!note) return;
+          var it = _annoPopItem;
+          _closeAnnoPop();
+          if (it) _annoSubmit(it, 'reject', 'other', note);
+          return;
+        }
         var chip = e.target.closest ? e.target.closest('.anno-chip') : null;
         if (!chip) return;
         var reason = chip.getAttribute('data-reason') || '';
+        if (reason === 'other') {
+          var box = pop.querySelector('.anno-other');
+          if (box) box.classList.add('show');
+          _placeAnnoPop();
+          var input = pop.querySelector('.anno-other textarea');
+          if (input) input.focus();
+          return;
+        }
         var item = _annoPopItem;
         _closeAnnoPop();
         if (item) _annoSubmit(item, 'reject', reason);
       });
+      pop.addEventListener('input', function(e){
+        var ta = e.target.closest ? e.target.closest('.anno-other textarea') : null;
+        if (!ta) return;
+        var btn = pop.querySelector('.anno-other-save');
+        if (btn) btn.disabled = !ta.value.trim();
+      });
+      pop.addEventListener('keydown', function(e){
+        var ta = e.target.closest ? e.target.closest('.anno-other textarea') : null;
+        if (!ta) return;
+        if (e.key === 'Enter' && !e.shiftKey) {
+          e.preventDefault();
+          var btn = pop.querySelector('.anno-other-save');
+          if (btn && !btn.disabled) btn.click();
+        } else if (e.key === 'Escape') {
+          e.stopPropagation();
+          _closeAnnoPop();
+        }
+      });
     }
   }
-  function _openAnnoPop(anchor, item){
-    if (!item) return;
-    _buildAnnoPop();
+  function _placeAnnoPop(){
     var pop = document.getElementById('annoPop');
     if (!pop) return;
-    _annoPopItem = item;
-    pop.classList.add('show');
+    var anchor = _annoPopAnchor;
     var r = anchor && anchor.getBoundingClientRect
       ? anchor.getBoundingClientRect()
       : { left: window.innerWidth / 2, right: window.innerWidth / 2, top: 80, bottom: 80, width: 0 };
@@ -1508,6 +1557,16 @@ BRIEF.items = _allItems;
     if (top + h > window.innerHeight - 8) top = Math.max(8, r.top - h - 6);
     pop.style.left = left + 'px';
     pop.style.top = top + 'px';
+  }
+  function _openAnnoPop(anchor, item){
+    if (!item) return;
+    _buildAnnoPop();
+    var pop = document.getElementById('annoPop');
+    if (!pop) return;
+    _annoPopItem = item;
+    _annoPopAnchor = anchor || null;
+    pop.classList.add('show');
+    _placeAnnoPop();
   }
   function _closeAnnoPop(){
     var p = document.getElementById('annoPop');
@@ -1519,11 +1578,12 @@ BRIEF.items = _allItems;
     $$('.js-anno-btn').forEach(function(b){ b.setAttribute('aria-expanded', 'false'); });
     _closeAnnoPop();
   }
-  function _annoSubmit(item, verdict, reason){
+  function _annoSubmit(item, verdict, reason, note){
     if (!_annoOn || !item || !item.item_id || _annoBusy) return;
+    var noteText = (note || '').trim();
     var existing = _annoItemState(item);
     if (verdict !== 'clear' && existing && existing.verdict === verdict
-        && (!reason || existing.reason === reason)) {
+        && (!reason || (existing.reason === reason && (existing.note || '') === noteText))) {
       toast('已标过相同判定；要撤销请点「撤销标记」');
       closeAnnoPops();
       return;
@@ -1533,17 +1593,21 @@ BRIEF.items = _allItems;
       item_id: item.item_id,
       verdict: verdict,
       reason: reason || '',
+      note: noteText,
       baseline: item.filter_decision === 'review' ? 'review' : 'accepted',
       snapshot: _annoSnapshot(item)
     };
     _annoApi('POST', '/api/annotations', payload).then(function(data){
       if (verdict === 'clear') delete _annoMap[item.item_id];
-      else _annoMap[item.item_id] = { item_id:item.item_id, verdict:verdict, reason:reason || '', baseline:payload.baseline };
+      else _annoMap[item.item_id] = { item_id:item.item_id, verdict:verdict, reason:reason || '', note:noteText, baseline:payload.baseline };
       if (data.today) _annoToday = data.today;
       _annoRefreshItem(item);
+      var label = _annoReasonLabel(reason) || '未说明';
+      if (reason === 'other' && noteText) {
+        label += '：' + (noteText.length > 16 ? noteText.slice(0, 16) + '…' : noteText);
+      }
       toast(verdict === 'clear' ? '已撤销标注'
-        : (verdict === 'accept' ? '已记为值得收录'
-           : '已记为不该收录 · ' + (_annoReasonLabel(reason) || '未说明')));
+        : (verdict === 'accept' ? '已记为值得收录' : '已记为不该收录 · ' + label));
     }).catch(function(err){
       toast('标注失败：' + err.message);
     }).then(function(){ _annoBusy = false; closeAnnoPops(); });
@@ -1579,6 +1643,7 @@ BRIEF.items = _allItems;
     if (!_annoOn) { renderAnnoState(); return; }
     _annoApi('GET', '/api/annotations').then(function(data){
       _annoReasons = data.reasons || [];
+      _annoLegacy = data.legacy_labels || {};
       _annoToday = data.today || { total: 0 };
       _annoMap = {};
       (data.items || []).forEach(function(r){ if (r && r.item_id) _annoMap[r.item_id] = r; });
