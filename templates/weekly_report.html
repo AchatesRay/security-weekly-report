@@ -993,7 +993,7 @@ BRIEF.items = _allItems;
     } else {
       var fb = document.querySelector('.filterbar');
       if (fb) {
-        var y = fb.getBoundingClientRect().top + window.scrollY - 48;
+        var y = fb.getBoundingClientRect().top + window.scrollY;
         window.scrollTo({ top: Math.max(0, y), behavior:'smooth' });
       }
     }
