@@ -341,6 +341,8 @@ def build_json_items(items: list[dict]) -> list[dict]:
             "scoring_matched": item.get("scoring_matched") or {},
             "source_hue": _source_color(item.get("source_name", "")),
             "filter_decision": item.get("filter_decision", ""),
+            # 选文标注快照需要知道条目首次进入滚动窗口的时间
+            "first_seen": item.get("first_seen", ""),
             # 关注源直采命中的原因（栏目/关键词），前端用于展示「关注」标记
             "focus_reason": item.get("focus_reason", ""),
             "confidence_score": item.get("confidence_score", 0),
@@ -364,6 +366,115 @@ def build_json_items(items: list[dict]) -> list[dict]:
                                  or item.get("ai_summary_translated") is False),
         })
     return result
+
+
+BRIEF_CATEGORIES = [
+    ("①", "AI/LLM 安全", "AI 安全", "#0a84ff"),
+    ("②", "威胁情报与攻防对抗", "威胁情报", "#ff453a"),
+    ("③", "漏洞态势与供应链安全", "漏洞与供应链", "#ff9f0a"),
+    ("④", "政策法规与标准框架", "政策与标准", "#30d158"),
+    ("⑤", "产业动态与技术趋势", "产业趋势", "#bf5af2"),
+    ("⑥", "数据安全与隐私保护", "数据安全", "#64d2ff"),
+    ("⑦", "产业与商业动态", "产业与商业", "#ffd60a"),
+]
+BRIEF_PREFIX_ORDER = {c[0]: i for i, c in enumerate(BRIEF_CATEGORIES)}
+BRIEF_CAT_BY_PREFIX = {c[0]: c for c in BRIEF_CATEGORIES}
+
+
+def build_brief_items(items: list[dict], cat_index: dict[str, int]) -> list[dict]:
+    """把报告 JSON 映射成新版模板的紧凑字段（同时保留原始字段）。
+
+    新旧字段并存是有意为之：前端展示用 `id/ai/source/...`，收藏与标注
+    接口仍按服务端原有的 `item_id/source_name/published_date/...` 提交。
+    正文大字段在这里照常带上，由 mobile_converter 统一剔除后按需加载。
+    """
+    result = []
+    for item in items:
+        x = dict(item)
+        category = item.get("category", UNCLASSIFIED)
+        cat = cat_index.get(category)
+        if cat is None:
+            cat = BRIEF_PREFIX_ORDER.get(category[:1], 6)
+        # 列表只需要摘要/短字段；正文与长原文摘要按需从分类 JSON 加载。
+        # 旧模板把这些字段全部内联，单页 9MB；这里先压缩到约 300KB。
+        for _k in ("full_body", "content_html", "ai_summary", "score_breakdown",
+                   "merged_sources", "duplicate_urls", "cluster_sources",
+                   "extract_strategy", "last_seen"):
+            x.pop(_k, None)
+        if item.get("ai_summary"):
+            x["summary"] = ""
+        else:
+            x["summary"] = (x.get("summary") or "")[:800]
+        x.update({
+            "id": item.get("item_id", ""),
+            "ai": item.get("ai_summary", ""),
+            "kind": item.get("ai_summary_kind", ""),
+            "source": item.get("source_name", ""),
+            "date": (item.get("published_date") or item.get("first_seen") or "")[:10],
+            "type": item.get("content_type", ""),
+            "stype": item.get("source_type", ""),
+            "cat": cat,
+            "hue": item.get("source_hue", 210),
+            "score": item.get("confidence_score", 0),
+            "raw": item.get("raw_score", item.get("confidence_score", 0)),
+            "bd": item.get("score_breakdown") or {},
+            "html": "",   # 选中时由 /reports/data_*_cat_*.json 懒加载
+            "ft": item.get("fulltext_fetched", True),
+            "dup": item.get("duplicate_count", 0),
+            "dec": item.get("filter_decision") or "accepted",
+        })
+        result.append(x)
+    return result
+
+
+def build_brief_meta(items: list[dict], groups: dict, edition: str,
+                     total_count: int, review_count: int, window_days: int,
+                     generate_time: str) -> dict:
+    """新版模板的刊头/分类元数据。"""
+    categories = []
+    for i, (cat_name, cat_items) in enumerate(groups.items()):
+        prefix = cat_name[:1]
+        meta = BRIEF_CAT_BY_PREFIX.get(prefix)
+        if meta:
+            name, short, color = meta[1], meta[2], meta[3]
+        else:
+            name = re.sub(r"^[★●◐①②③④⑤⑥⑦]\s*", "", cat_name)
+            short = name[:10]
+            color = "#8e8e93"
+        categories.append({
+            "i": i, "prefix": prefix, "name": name, "short": short,
+            "color": color, "count": len(cat_items),
+        })
+
+    year = 0
+    try:
+        d = datetime.strptime(edition, "%Y-%m-%d")
+        year = d.year
+        week = d.isocalendar().week
+        weekday = "周" + "一二三四五六日"[d.weekday()]
+    except Exception:
+        week = 0
+        weekday = ""
+
+    sources = sorted({x.get("source_name", "") for x in items if x.get("source_name")})
+    lead = ""
+    for x in items:
+        if x.get("filter_decision") != "review" and x.get("item_id"):
+            lead = x["item_id"]
+            break
+
+    return {
+        "meta": {
+            "edition": edition, "year": year,
+            "week": week, "weekday": weekday,
+            "total": total_count, "review": review_count,
+            "sources": len(sources), "windowDays": window_days,
+            "updated": generate_time[11:16] if len(generate_time) >= 16 else "08:00",
+        },
+        "categories": categories,
+        "lead": lead,
+        "picks": [],
+    }
 
 
 def save_weekly_data(items: list[dict], week_str: str):
@@ -571,6 +682,7 @@ def generate_report():
 
     # 主题分类（①~⑦）：供侧栏导航、分类计数与分类 JSON 使用。
     groups = group_by_category(accepted_items)
+    cat_index = {name: i for i, name in enumerate(groups)}
 
     all_items = accepted_items + json_review
 
@@ -618,6 +730,10 @@ def generate_report():
         translation_warning=translation_warning,
         cat_names=cat_names,
         cat_counts=cat_counts,
+        brief_items=build_brief_items(json_items, cat_index),
+        brief_meta=build_brief_meta(
+            json_items, groups, edition, total_count, review_count,
+            window_days, now.strftime("%Y-%m-%d %H:%M")),
     )
 
     # ── 渲染成功后才落盘 ──

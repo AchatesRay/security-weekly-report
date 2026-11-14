@@ -6,10 +6,10 @@
 
 - **156 个信源（启用 121）** — RSS、API、HTTP 爬虫三种采集方式，覆盖国内外主流安全情报源
 - **两阶段评分过滤** — 先快速筛掉无关内容，再完整评分分类，确保报告质量
-- **主题分类导航** — 侧栏按 7 个主题分类（①AI/LLM 安全、②威胁情报与攻防对抗、③漏洞态势与供应链安全、④政策法规与标准框架、⑤产业动态与技术趋势、⑥数据安全与隐私保护、⑦产业与商业动态）导航，报告按相关性从高到低排列
+- **主题分类导航** — 顶部筛选条按 7 个主题分类（①AI/LLM 安全、②威胁情报与攻防对抗、③漏洞态势与供应链安全、④政策法规与标准框架、⑤产业动态与技术趋势、⑥数据安全与隐私保护、⑦产业与商业动态）导航，报告按相关性从高到低排列
 - **AI 摘要生成** — 抽取式摘要（先洗掉网页噪声，再摘取最值得看的**一整段连续内容**，按句边界收尾），无需外部 API；长度可按分类分档，并标注「自动提炼 / 原文节选」
 - **自动翻译** — 非中文的**标题与摘要**自动翻译为中文（腾讯云 TMT API；**正文保持原文**）
-- **双端自适应** — 桌面端完整版 + 移动端轻量版，服务端根据 UA 自动切换
+- **双栏阅读工作台** — 桌面左索引右常驻正文；移动端单栏列表 + 全屏阅读层，底部固定「收藏 / 标记 / 阅读原文 / 返回」，系统返回键可关闭详情；服务端根据 UA 自动切换版本
 - **管理后台** — Web 界面管理信源、评分关键词、分类排序、管道启停
 - **文章收藏** — 详情页一键收藏，自动生成标签（分类 / CVE / 领域词 / 关键词），收藏内容以完整快照独立存放，可在「我的收藏」页搜索、筛选、改标签、写备注、删除与导出
 - **预压缩** — HTML 和数据文件自动 gzip 预压缩，减少传输体积
@@ -88,9 +88,9 @@ SecurityInfo/
 │   ├── utils/                    # 工具函数
 │   │   ├── __init__.py           # atomic_write, precompress, load_secrets
 │   │   └── scraper.py            # HTTP 静态页面爬虫（被 fetcher/parser 调用）
-│   └── assets/                   # 移动端静态资产
-│       ├── mobile.css            # 移动端样式
-│       └── mobile.js             # 移动端交互（按需加载、分类导航、详情面板）
+│   └── assets/                   # 旧版移动端静态资产（已停用）
+│       ├── mobile.css            # 旧版移动端样式，仅供回滚参考
+│       └── mobile.js             # 旧版移动端交互，不再注入报告
 │
 ├── server/                       # 管理后台
 │   ├── config_server.py          # REST API + 静态文件服务（SimpleHTTPRequestHandler）
@@ -159,7 +159,7 @@ SecurityInfo/
 | 7 | llm\_processor | `classified_items.json` | `enhanced_items.json` | 抽取式摘要：先洗掉网页噪声（导航/署名/分享/日期/聚合壳），再摘取**最值得看的连续一段**，按句边界收尾；长度按分类分档（`summary` 段），结果附来源标记 `ai_summary_kind` | 中止 |
 | 8 | translator | `enhanced_items.json` | `translated_items.json` | 腾讯云 TMT，把**非中文的标题与摘要**翻译为中文；**正文不翻译**（范围见 settings 的 `translate.fields`）；**只翻最终上屏条目**且译文落盘缓存（`data/state/translate_cache.json`），额度用完立即停止并标记 | 中止（无密钥时跳过并记录状态） |
 | 9 | report\_generator | `translated_items.json` | `Security_Reports.html` + 分类 JSON | Jinja2 渲染 HTML；**渲染成功后才写数据文件**，避免数据与页面不一致 | 中止（保留上一版报告） |
-| 10 | mobile\_converter | `Security_Reports.html` | `Security_Reports_mobile.html` | 按模板标记剥离详情面板，注入 mobile.css/mobile.js | 中止（保留上一版报告） |
+| 10 | mobile\_converter | `Security_Reports.html` | `Security_Reports_mobile.html` | 按模板标记移除桌面详情面板；新版模板自带响应式样式与移动阅读层，不再注入旧 mobile.css/js | 中止（保留上一版报告） |
 
 > **跨周发布台账**：第 5 步的指纹去重只处理本轮内容；`data/state/published_ledger.json`
 > 记录报告与移动版都成功生成后的已发布条目，下一周自动过滤同一 URL/同一正文的重复稿。
@@ -201,7 +201,7 @@ SecurityInfo/
   `standalone_score: false`：仍参与分类，但不再单独计分，避免厂商稿靠产品名词堆到收录线。
 - 标题以 `Introducing/发布/推出/上线/Marketplace` 开头且深度不足的发布稿，相关性封顶 45，
   不会仅凭产品名词进入收录。
-- 报告按相关性从高到低排序；侧栏按 7 个**主题分类**导航，分类 JSON 供前端按需加载。
+- 报告按相关性从高到低排序；顶部筛选条按 7 个**主题分类**导航，分类 JSON 供前端按需加载。
   单信源每周最多 3 条，同一系列每周最多 1 条。
 
 #### 两个分数：门槛分与证据强度
@@ -269,18 +269,18 @@ python scripts/scoring_golden_test.py --update   # 仅在人工确认后重写�
 
 ## 移动端适配
 
-三层交互架构，专为手机浏览优化：
+新版桌面/移动共用一套双栏工作台结构，手机端自动切换为单栏列表 + 全屏阅读层：
 
 ```
-文章列表 (首屏可见)
-  └─ 点击文章 → 左侧分类导航抽屉（侧滑展开）
-      └─ 切换分类 → 右侧详情面板（全屏覆盖层）
-          └─ 包含：标题、摘要、评分匹配关键词、原文链接
+文章列表（单栏）
+  └─ 点击文章 → 全屏阅读层（标题、摘要、正文、评分依据）
+      └─ 底部固定：收藏 / 标记 / 阅读原文 / 返回
+          └─ 手机系统返回键直接回到列表（pushState + popstate）
 ```
 
 核心技术细节：
 - **服务端 UA 检测**：`config_server.py` 根据 `User-Agent` 自动返回对应版本
-- **按需加载**：移动版 HTML 仅 ~70KB（仅列表数据），详情通过 `fetch('/reports/data_<week>_cat_<N>.json')` 动态加载
+- **按需加载**：列表只内联标题/摘要等短字段（桌面约 ~365KB，移动约 ~364KB），正文在选中后通过 `fetch('/reports/data_<week>_cat_<N>.json')` 动态加载
 - **分类文件拆分**：`report_generator.py` 按分类拆分数据文件，前端只下载当前分类（避免一次下载全部数据）
 - **预压缩**：所有 HTML 和数据文件自动生成 `.gz` 版本，服务端优先返回
 
@@ -741,7 +741,7 @@ python scripts/dedup_report.py
 - **任何密钥都不得写入 `config/` 下的配置文件或提交进版本库** — 腾讯云密钥用 `.env` 或 `config/secrets.json`，其余用环境变量
 - 评分阈值（stage1: 30, stage2: 80）改动需谨慎，影响报告条数质量
 - `config/source_config.yaml` 中 `enabled: false` 的信源不要删除，留作记录
-- `templates/weekly_report.html` 中的 `<!--DETAIL_PANEL_START-->` / `<!--DETAIL_PANEL_END-->` 标记供移动版转换定位详情面板，不要删除
+- `templates/weekly_report.html` 中的 `<!--DETAIL_PANEL_START-->` / `<!--DETAIL_PANEL_END-->` 标记供移动版转换移除桌面详情面板，不要删除
 - 保留期清理**不得删除** `data/favorites/`（收藏是完整快照，永久保留），也不得删除最新一版报告数据；清理不备份，删了不可恢复
 - 滚动库 `data/state/rolling_items.json` 不得加入 `INTERMEDIATE_FILES`（否则每天累加结果会被开跑清空）
 

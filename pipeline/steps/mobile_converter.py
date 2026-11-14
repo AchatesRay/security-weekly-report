@@ -1,8 +1,11 @@
-"""移动版转换 — 桌面 HTML → 剥离详情数据 → 注入移动端 CSS+JS
+﻿"""移动版转换 — 桌面 HTML → 剥离详情数据 → 生成移动版 HTML
 
 在 report_generator 之后运行：
-  1. Security_Reports.html   → 剥离详情字段（按需加载）+ 注入桌面端详情加载 JS
-  2. Security_Reports.html   → 剥离全部详情字段 + 注入移动端 CSS/JS → _mobile.html
+  1. Security_Reports.html   → 剥离正文大字段（模板内置按需加载）
+  2. Security_Reports.html   → 移除桌面详情面板 → _mobile.html
+
+新版模板（乔布斯风格改版）自带桌面/移动两套交互与响应式样式，
+因此不再注入旧的 mobile.css / mobile.js，也无需再注入旧版详情加载器。
 
 2026-09-29 修复：
   1. **详情面板移除方式**：原先用“逐字符数 <div> / </div> 配平”的方式切掉详情
@@ -16,25 +19,22 @@
 """
 
 import json
-import re
 from pathlib import Path
 
 from ..utils import atomic_write_text, precompress
 
 PROJECT_DIR = Path(__file__).resolve().parent.parent.parent
 REPORTS_DIR = PROJECT_DIR / "reports"
-MOBILE_CSS_PATH = PROJECT_DIR / "pipeline" / "assets" / "mobile.css"
-MOBILE_JS_PATH = PROJECT_DIR / "pipeline" / "assets" / "mobile.js"
 
 DETAIL_START = "<!--DETAIL_PANEL_START-->"
 DETAIL_END = "<!--DETAIL_PANEL_END-->"
 
 # 详情字段（按需从 data_*.json 加载，不内联到页面）
 DESKTOP_SKIP_FIELDS = frozenset({
-    'full_body', 'summary', 'ai_summary', 'scoring_matched', 'content_html',
+    'full_body', 'content_html', 'html',
 })
 MOBILE_SKIP_FIELDS = frozenset({
-    'full_body', 'summary', 'ai_summary', 'scoring_matched', 'content_html',
+    'full_body', 'content_html', 'html',
 })
 
 
@@ -91,74 +91,6 @@ def _strip_fields(items: list, skip_fields: set) -> list:
     return result
 
 
-def _inject_detail_loader(html: str) -> str:
-    """注入桌面端按需加载全部详情字段的 JS"""
-    loader_js = """
-(function(){
-  var _fullData = {};   /* catIdx => {url: fullItem} */
-  var _fetchP = {};     /* catIdx => Promise */
-  var _reqId = 0;
-  window.selectItem = function(idx) {
-    _currentSel = idx;
-    var cards = document.querySelectorAll('.list-card');
-    cards.forEach(function(el) { el.classList.remove('active'); });
-    var card = document.querySelector('.list-card[data-idx="' + idx + '"]');
-    if (card) card.classList.add('active');
-    loadBody(idx);
-  };
-  function loadBody(idx) {
-    var item = window._currentItems && window._currentItems[idx];
-    if (!item) return;
-    if ((item.full_body && item.full_body.length > 100) || item.content_html) {
-      if (typeof window._renderDetail === 'function') {
-        try { window._renderDetail(item); } catch(e) { console.error('[Loader] render error:', e); }
-      }
-      return;
-    }
-    var localReq = ++_reqId;
-    /* 确定分类索引：待复核走 review 文件，正常走 cat 文件 */
-    var catIdx = item.filter_decision === 'review' ? 'review'
-               : (item._catIdx >= 0 ? String(item._catIdx) : '0');
-    function doRender() {
-      if (localReq !== _reqId) return;
-      var catData = _fullData[catIdx];
-      if (!catData) return;
-      var fullItem = catData[item.url];
-      if (!fullItem) return;
-      item.full_body = fullItem.full_body;
-      item.summary = fullItem.summary;
-      item.ai_summary = fullItem.ai_summary;
-      item.content_html = fullItem.content_html;
-      item.scoring_matched = fullItem.scoring_matched;
-      if (_currentSel === idx && typeof window._renderDetail === 'function') {
-        try { window._renderDetail(item); }
-        catch(e) { console.error('[Loader] _renderDetail error:', e); }
-      }
-    }
-    if (_fullData[catIdx]) { doRender(); return; }
-    if (!_fetchP[catIdx]) {
-      var week = window._currentWeek;
-      var suffix = catIdx === 'review' ? '_review' : '_cat_' + catIdx;
-      _fetchP[catIdx] = fetch('/reports/data_' + week + suffix + '.json')
-        .then(function(r) { return r.json(); })
-        .then(function(items) {
-          var byUrl = {};
-          items.forEach(function(it) { byUrl[it.url] = it; });
-          _fullData[catIdx] = byUrl;
-          _fetchP[catIdx] = null;
-        })
-        .catch(function() { _fetchP[catIdx] = null; });
-    }
-    _fetchP[catIdx].then(doRender, doRender);
-  }
-})();
-"""
-    last_script = html.rfind('</script>')
-    if last_script > 0:
-        html = html[:last_script] + loader_js + html[last_script:]
-    return html
-
-
 def _remove_detail_panel_by_depth(html: str) -> str:
     """回退方案：按 <div> / </div> 配平切掉详情面板（仅在标记缺失时使用）"""
     marker = '<div class="detail-panel" id="detailPanel">'
@@ -199,7 +131,7 @@ def run():
 
     html = html_path.read_text(encoding="utf-8")
 
-    # ── 1. 桌面版：剥离详情字段 + 注入按需加载 JS ──
+    # ── 1. 桌面版：剥离正文大字段（模板内置按需加载） ──
     # 注意用 `is not None` 判断：空报告时 _allItems 渲染为 []，
     # 用真值判断会把它误当成“未找到内联 JSON”
     items, start, end = _extract_json_array(html, 'var _allItems = ')
@@ -207,22 +139,14 @@ def run():
     if items is not None:
         stripped = _strip_fields(items, DESKTOP_SKIP_FIELDS)
         desktop_html = _rebuild_json(html, stripped, start, end)
-        desktop_html = _inject_detail_loader(desktop_html)
         atomic_write_text(html_path, desktop_html)
         print(f"[CONVERT] 桌面版: {len(html):,} → {len(desktop_html):,} bytes "
-              f"({len(items)} 条, 已剔除详情字段，改为按需加载)")
+              f"({len(items)} 条, 已剔除正文大字段，改为按需加载)")
     else:
         print("[CONVERT] 警告: 未在报告中找到内联 JSON（var _allItems = ），"
               "桌面版详情将全部内联，体积偏大；请检查模板是否被改动")
 
-    # ── 2. 移动版：进一步剥离 + 注入 CSS/JS ──
-    mobile_css = MOBILE_CSS_PATH.read_text(encoding="utf-8") if MOBILE_CSS_PATH.exists() else ""
-    mobile_js = MOBILE_JS_PATH.read_text(encoding="utf-8") if MOBILE_JS_PATH.exists() else ""
-    if not mobile_css:
-        print("[CONVERT] 警告: 未找到 mobile.css，移动版样式将不完整")
-    if not mobile_js:
-        print("[CONVERT] 警告: 未找到 mobile.js，移动版交互将不可用")
-
+    # ── 2. 移动版：同一份数据，移除桌面详情面板（移动阅读层由模板内置） ──
     mobile_html = desktop_html
     before_mobile = len(mobile_html)
 
@@ -230,14 +154,6 @@ def run():
     if m_items is not None:
         m_stripped = _strip_fields(m_items, MOBILE_SKIP_FIELDS)
         mobile_html = _rebuild_json(mobile_html, m_stripped, m_start, m_end)
-
-    if mobile_css:
-        mobile_html = mobile_html.replace('</style>', mobile_css + '\n</style>', 1)
-
-    if mobile_js:
-        last_se = mobile_html.rfind('</script>')
-        if last_se > 0:
-            mobile_html = mobile_html[:last_se] + '\n' + mobile_js + '\n' + mobile_html[last_se:]
 
     mobile_html = _remove_detail_panel(mobile_html)
 
@@ -256,3 +172,4 @@ def run():
 
 if __name__ == '__main__':
     run()
+
