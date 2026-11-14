@@ -1352,6 +1352,9 @@ BRIEF.items = _allItems;
 
   /* ── 选文标注（服务端 /api/annotations） ───────────── */
   var _annoOn = location.protocol !== 'file:';
+  try {
+    if (new URLSearchParams(location.search).get('annotate') === '0') _annoOn = false;
+  } catch(e) {}
   var _annoReasons = [];
   var _annoMap = {};           // item_id => 当前生效标注
   var _annoToday = { total: 0 };
@@ -1488,6 +1491,7 @@ BRIEF.items = _allItems;
   function renderAnnoState(){
     var st = _annoItemState(state.current);
     var entryLabel = st ? (st.verdict === 'accept' ? '已标记为值得收录' : '已标记为不该收录') : '标记本篇';
+    $$('.tool-wrap').forEach(function(w){ w.style.display = _annoOn ? '' : 'none'; });
     $$('.js-anno-btn').forEach(function(b){
       b.textContent = st ? '已标记' : '标记';
       b.disabled = !state.current || !_annoOn;
