@@ -326,6 +326,12 @@ svg{display:block}
 .reader-body pre code{padding:0;background:none;font-size:12px;line-height:1.7}
 .reader-body table{border-collapse:collapse;font-size:12.5px;min-width:100%}
 .reader-body th,.reader-body td{border-bottom:1px solid var(--line);padding:8px 11px;text-align:left;vertical-align:top}
+.reader-loading{display:flex;align-items:center;gap:9px;min-height:72px;color:var(--muted);font-size:13px}
+.reader-loading.is-error{color:var(--ink-2)}
+.reader-spinner{width:14px;height:14px;flex:0 0 auto;border:2px solid var(--line);border-top-color:var(--accent);border-radius:50%;animation:reader-spin .8s linear infinite}
+@keyframes reader-spin{to{transform:rotate(360deg)}}
+.reader-retry{border:1px solid var(--line);background:var(--paper-2);color:var(--ink-2);border-radius:14px;padding:4px 12px;font-size:12px;cursor:pointer;margin-left:4px}
+.reader-retry:hover{border-color:var(--accent);color:var(--accent)}
 .reader-body th{font-weight:600;color:var(--ink)}
 .table-wrap{overflow-x:auto;margin:0 0 1.3em;border:1px solid var(--line);border-radius:9px}
 .table-wrap table{margin:0}
@@ -609,7 +615,7 @@ html.reader-open,body.reader-open{overflow:hidden}
 
 <script>
 /* 生产数据：服务端注入。桌面/移动转换器会把 _allItems 里的正文大字段剔除，
-   选中条目时再按分类 JSON 懒加载。 */
+   选中条目时再按单篇 JSON（data_*_item_*.json）懒加载。 */
 var _currentWeek = {{ week_str|tojson }};
 var _allItems = {{ brief_items|tojson }};
 var BRIEF = {{ brief_meta|tojson }};
@@ -1159,7 +1165,17 @@ BRIEF.items = _allItems;
     if (item.stype) by += '<span class="sep">·</span><span>' + esc(item.stype) + '</span>';
     if (item.dup) by += '<span class="sep">·</span><span>另有 ' + item.dup + ' 篇同文报道</span>';
 
-    var body = item.html ? stripBodyDup(cleanBody(item.html, item), item.ai || '') : plainHtml(item.summary);
+    var body;
+    if (item.html) {
+      body = stripBodyDup(cleanBody(item.html, item), item.ai || '');
+    } else if (item._detailError) {
+      body = '<div class="reader-loading is-error">正文加载失败 '
+        + '<button type="button" class="reader-retry" data-detail-retry>重试</button></div>';
+    } else if (!item._detailLoaded) {
+      body = '<div class="reader-loading"><span class="reader-spinner"></span>正文加载中…</div>';
+    } else {
+      body = plainHtml(item.summary);
+    }
 
     var tags = '';
     if (item.type) tags += '<span class="tag">' + esc(item.type) + '</span>';
@@ -1230,7 +1246,11 @@ BRIEF.items = _allItems;
     });
   }
   /* ── 正文懒加载（桌面/移动共用） ─────────────────── */
-  var _detailCache = {};   // catKey => {url: fullItem}
+  // 按篇加载：data_<date>_item_<id>.json（约 20KB）。分类 JSON 只作兜底，
+  // 兼容尚未重新渲染的旧归档页与浏览器缓存里的旧页面。
+  var _itemCache = {};     // item_id => fullItem
+  var _itemFetch = {};     // item_id => Promise<fullItem|null>
+  var _detailCache = {};   // catKey => {url: fullItem}（旧版分类 JSON，兜底）
   var _detailFetch = {};   // catKey => Promise
   function _mergeDetail(item, full){
     if (!item || !full) return;
@@ -1246,14 +1266,52 @@ BRIEF.items = _allItems;
     item.scoring_matched = full.scoring_matched || item.scoring_matched;
     item._detailLoaded = true;
   }
-  function ensureDetail(item, cb){
+  function _loadCatDetail(item){
+    // 兜底：旧版按分类懒加载（data_*_cat_*.json / data_*_review.json）
+    var catKey = item.dec === 'review' ? 'review' : String(item.cat);
+    function pick(){
+      var bucket = _detailCache[catKey] || {};
+      return item.url ? (bucket[item.url] || null) : null;
+    }
+    if (_detailCache[catKey]) return Promise.resolve(pick());
+    if (!_detailFetch[catKey]) {
+      var suffix = catKey === 'review' ? '_review' : '_cat_' + catKey;
+      _detailFetch[catKey] = fetch('/reports/data_' + _currentWeek + suffix + '.json', { credentials:'same-origin' })
+        .then(function(r){ if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
+        .then(function(items){
+          var bucket = {};
+          (items || []).forEach(function(it){ if (it && it.url) bucket[it.url] = it; });
+          _detailCache[catKey] = bucket;
+        })
+        .catch(function(){})
+        .then(function(){ _detailFetch[catKey] = null; });
+    }
+    return _detailFetch[catKey].then(pick);
+  }
+  function _loadDetail(item){
+    var iid = item.id || item.item_id || '';
+    if (!iid) return _loadCatDetail(item);
+    if (_itemCache[iid]) return Promise.resolve(_itemCache[iid]);
+    if (_itemFetch[iid]) return _itemFetch[iid];
+    var p = fetch('/reports/data_' + _currentWeek + '_item_' + encodeURIComponent(iid) + '.json', { credentials:'same-origin' })
+      .then(function(r){ if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
+      .then(function(full){ _itemCache[iid] = full || null; return _itemCache[iid]; })
+      .catch(function(){ return null; })
+      .then(function(full){ return full || _loadCatDetail(item); })
+      .catch(function(){ return null; });
+    _itemFetch[iid] = p;
+    p.then(function(){ _itemFetch[iid] = null; }, function(){ _itemFetch[iid] = null; });
+    return p;
+  }
+  function ensureDetail(item, cb, opts){
     if (!item) { cb(item); return; }
     if (item._detailLoaded || item.html) { cb(item); return; }
+    if (item._detailError && !(opts && opts.force)) { cb(item); return; }
     // 不在当期报告里的收藏：正文从收藏快照接口取，不能去找分类 JSON
     if (item._favoriteId) {
       var fid = item._favoriteId;
       function favDone(){
-        if (!item._detailLoaded) item._detailLoaded = true;
+        if (!item._detailLoaded) item._detailError = true;
         cb(item);
       }
       if (_favDetailFetch[fid]) { _favDetailFetch[fid].then(favDone, favDone); return; }
@@ -1265,28 +1323,11 @@ BRIEF.items = _allItems;
       _favDetailFetch[fid].then(favDone, favDone);
       return;
     }
-    var catKey = item.dec === 'review' ? 'review' : String(item.cat);
-    function done(){
-      var bucket = _detailCache[catKey] || {};
-      var full = item.url ? bucket[item.url] : null;
-      if (full) _mergeDetail(item, full);
-      else item._detailLoaded = true;
+    _loadDetail(item).then(function(full){
+      if (full) { _mergeDetail(item, full); item._detailError = false; }
+      else { item._detailError = true; }
       cb(item);
-    }
-    if (_detailCache[catKey]) { done(); return; }
-    if (!_detailFetch[catKey]) {
-      var suffix = catKey === 'review' ? '_review' : '_cat_' + catKey;
-      _detailFetch[catKey] = fetch('/reports/data_' + _currentWeek + suffix + '.json', { credentials:'same-origin' })
-        .then(function(r){ if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
-        .then(function(items){
-          var bucket = {};
-          (items || []).forEach(function(it){ if (it && it.url) bucket[it.url] = it; });
-          _detailCache[catKey] = bucket;
-          _detailFetch[catKey] = null;
-        })
-        .catch(function(){ _detailFetch[catKey] = null; });
-    }
-    _detailFetch[catKey].then(done, done);
+    });
   }
 
   function renderDetailPane(item){
@@ -1309,10 +1350,10 @@ BRIEF.items = _allItems;
     inner.innerHTML = articleHtml(item);
     enhanceArticle(inner);
     applyPendingScroll('#detailScroll', '#detailProgress', item);
-    inner.classList.toggle('is-loading', !item.html && !item._detailLoaded);
+    inner.classList.toggle('is-loading', !item.html && !item._detailLoaded && !item._detailError);
     syncFavButtons();
     renderAnnoState();
-    if (!item.html && !item._detailLoaded) {
+    if (!item.html && !item._detailLoaded && !item._detailError) {
       var wantId = item.id;
       ensureDetail(item, function(){ if (state.current && state.current.id === wantId) renderDetailPane(state.current); });
     }
@@ -1350,10 +1391,10 @@ BRIEF.items = _allItems;
     $('#readerInner').innerHTML = articleHtml(item);
     enhanceArticle($('#readerInner'));
     applyPendingScroll('#readerScroll', '#mProgress', item);
-    $('#readerInner').classList.toggle('is-loading', !item.html && !item._detailLoaded);
+    $('#readerInner').classList.toggle('is-loading', !item.html && !item._detailLoaded && !item._detailError);
     syncFavButtons();
     renderAnnoState();
-    if (!item.html && !item._detailLoaded) {
+    if (!item.html && !item._detailLoaded && !item._detailError) {
       var wantId = item.id;
       ensureDetail(item, function(){
         if (document.body.classList.contains('reader-open') && state.current && state.current.id === wantId) {
@@ -1777,6 +1818,19 @@ BRIEF.items = _allItems;
       closeAnnoPops();
       if (v === 'reject') _openAnnoPop(anchor, item);
       else _annoSubmit(item, v, '');
+      return;
+    }
+
+    var retry = t.closest ? t.closest('[data-detail-retry]') : null;
+    if (retry) {
+      e.preventDefault();
+      var cur = state.current;
+      if (!cur) return;
+      cur._detailError = false;
+      cur._detailLoaded = false;
+      cur.html = '';
+      if (isDesktop()) renderDetailPane(cur);
+      else renderMobileReader(cur);
       return;
     }
 

@@ -395,7 +395,7 @@ def build_brief_items(items: list[dict], cat_index: dict[str, int]) -> list[dict
         cat = cat_index.get(category)
         if cat is None:
             cat = BRIEF_PREFIX_ORDER.get(category[:1], 6)
-        # 列表只需要摘要/短字段；正文与长原文摘要按需从分类 JSON 加载。
+        # 列表只需要摘要/短字段；正文与长原文摘要按需从单篇 JSON 加载。
         # 旧模板把这些字段全部内联，单页 9MB；这里先压缩到约 300KB。
         for _k in ("full_body", "content_html", "ai_summary", "score_breakdown",
                    "merged_sources", "duplicate_urls", "cluster_sources",
@@ -418,7 +418,7 @@ def build_brief_items(items: list[dict], cat_index: dict[str, int]) -> list[dict
             "score": item.get("confidence_score", 0),
             "raw": item.get("raw_score", item.get("confidence_score", 0)),
             "bd": item.get("score_breakdown") or {},
-            "html": "",   # 选中时由 /reports/data_*_cat_*.json 懒加载
+            "html": "",   # 选中时由 /reports/data_*_item_*.json 懒加载
             "ft": item.get("fulltext_fetched", True),
             "dup": item.get("duplicate_count", 0),
             "dec": item.get("filter_decision") or "accepted",
@@ -481,6 +481,40 @@ def save_weekly_data(items: list[dict], week_str: str):
     """将本周数据保存为独立 JSON 文件"""
     path = REPORTS_DIR / f"data_{week_str}.json"
     atomic_write(path, items)
+
+
+def save_item_data(items: list[dict], edition: str) -> int:
+    """把每条正文单独落盘，供前端按篇懒加载。
+
+    移动端首次打开一篇文章只取 ``data_<edition>_item_<item_id>.json``
+    （约 20KB），不再整包拉取分类 JSON（最大一类约 2MB）。分类 JSON 仍然
+    保留：旧版归档页与浏览器缓存里的旧页面还在按分类懒加载。
+    """
+    written: set[str] = set()
+    for item in items:
+        iid = str(item.get("item_id") or "")
+        # item_id 是 URL 的 sha1 前 16 位；仍做一次白名单校验，杜绝路径穿越
+        if not iid or not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", iid):
+            continue
+        path = REPORTS_DIR / f"data_{edition}_item_{iid}.json"
+        atomic_write(path, item)
+        written.add(path.name)
+
+    # 同一天重跑时条目集合可能变化：清掉本次未写入的旧单篇文件，避免残留
+    for old in REPORTS_DIR.glob(f"data_{edition}_item_*.json"):
+        if old.name in written:
+            continue
+        try:
+            old.unlink()
+        except OSError:
+            pass
+        gz = old.with_name(old.name + ".gz")
+        if gz.exists():
+            try:
+                gz.unlink()
+            except OSError:
+                pass
+    return len(written)
 
 
 PARSED_ITEMS_PATH_FALLBACK = DATA_DIR / "parsed_items.json"
@@ -609,8 +643,14 @@ def _load_report_items() -> tuple[list[dict], str]:
 
 
 def _precompress_reports(week_str: str):
-    """预压缩报告数据 JSON 文件"""
+    """预压缩报告数据 JSON 文件。
+
+    单篇正文文件（data_*_item_*.json）只是前端按需取用，由 Caddy 在传输层
+    压缩；若也给它们生成 .gz，同版会多出上百个小文件且没人读取。
+    """
     for f in REPORTS_DIR.glob(f"data_{week_str}*.json"):
+        if "_item_" in f.name:
+            continue
         gz = precompress(f)
         if gz:
             print(f"[COMPRESS] {gz.name} ({gz.stat().st_size:,} bytes)")
@@ -744,6 +784,8 @@ def generate_report():
     save_weekly_data(json_review, f"{edition}_review")
     for cat_idx, (cat_name, cat_items) in enumerate(groups.items()):
         save_weekly_data(cat_items, f"{edition}_cat_{cat_idx}")
+    item_file_count = save_item_data(json_items, edition)
+    print(f"[REPORT] 单篇正文 JSON: {item_file_count} 个")
 
     atomic_write_text(LATEST_REPORT, html)
 

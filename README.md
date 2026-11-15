@@ -120,7 +120,7 @@ SecurityInfo/
 │   ├── Security_Reports_mobile.html  # 移动端轻量版
 │   ├── Security_Reports.html.gz      # 预压缩版本
 │   ├── Security_Reports_mobile.html.gz
-│   └── data_2026-11-11*.json     # 按版本/分类拆分的详情数据（移动端按需加载）
+│   └── data_2026-11-11*.json     # 按版本/分类/单篇拆分的详情数据（移动端按需加载）
 │
 ├── data/                         # 管道中间数据（gitignored）
 │   ├── raw_items.json            # 原始抓取结果
@@ -158,7 +158,7 @@ SecurityInfo/
 | 6 | keyword\_filter (stage2) | `parsed_items.json` | `classified_items.json` | 完整评分 + 领域分类 + 内容类型。**≥80 收录，50-79 待复核，<50 丢弃** | 中止 |
 | 7 | llm\_processor | `classified_items.json` | `enhanced_items.json` | 抽取式摘要：先洗掉网页噪声（导航/署名/分享/日期/聚合壳），再摘取**最值得看的连续一段**，按句边界收尾；长度按分类分档（`summary` 段），结果附来源标记 `ai_summary_kind` | 中止 |
 | 8 | translator | `enhanced_items.json` | `translated_items.json` | 腾讯云 TMT，把**非中文的标题与摘要**翻译为中文；**正文不翻译**（范围见 settings 的 `translate.fields`）；**只翻最终上屏条目**且译文落盘缓存（`data/state/translate_cache.json`），额度用完立即停止并标记 | 中止（无密钥时跳过并记录状态） |
-| 9 | report\_generator | `translated_items.json` | `Security_Reports.html` + 分类 JSON | Jinja2 渲染 HTML；**渲染成功后才写数据文件**，避免数据与页面不一致 | 中止（保留上一版报告） |
+| 9 | report\_generator | `translated_items.json` | `Security_Reports.html` + 分类 JSON + 单篇正文 JSON | Jinja2 渲染 HTML；为每条正文生成单篇 `data_<edition>_item_<item_id>.json`；**渲染成功后才写数据文件**，避免数据与页面不一致 | 中止（保留上一版报告） |
 | 10 | mobile\_converter | `Security_Reports.html` | `Security_Reports_mobile.html` | 按模板标记移除桌面详情面板；新版模板自带响应式样式与移动阅读层，不再注入旧 mobile.css/js | 中止（保留上一版报告） |
 
 > **跨周发布台账**：第 5 步的指纹去重只处理本轮内容；`data/state/published_ledger.json`
@@ -201,7 +201,7 @@ SecurityInfo/
   `standalone_score: false`：仍参与分类，但不再单独计分，避免厂商稿靠产品名词堆到收录线。
 - 标题以 `Introducing/发布/推出/上线/Marketplace` 开头且深度不足的发布稿，相关性封顶 45，
   不会仅凭产品名词进入收录。
-- 报告按相关性从高到低排序；顶部筛选条按 7 个**主题分类**导航，分类 JSON 供前端按需加载。
+- 报告按相关性从高到低排序；顶部筛选条按 7 个**主题分类**导航，正文按单篇 JSON 按需加载（分类 JSON 兜底旧页面）。
   单信源每周最多 3 条，同一系列每周最多 1 条。
 
 #### 两个分数：门槛分与证据强度
@@ -298,9 +298,9 @@ python scripts/scoring_golden_test.py --update   # 仅在人工确认后重写�
 
 核心技术细节：
 - **服务端 UA 检测**：`config_server.py` 根据 `User-Agent` 自动返回对应版本
-- **按需加载**：列表只内联标题/摘要等短字段（桌面约 ~365KB，移动约 ~364KB），正文在选中后通过 `fetch('/reports/data_<week>_cat_<N>.json')` 动态加载
-- **分类文件拆分**：`report_generator.py` 按分类拆分数据文件，前端只下载当前分类（避免一次下载全部数据）
-- **预压缩**：所有 HTML 和数据文件自动生成 `.gz` 版本，服务端优先返回
+- **按需加载**：列表只内联标题/摘要等短字段，正文在选中后通过 `fetch('/reports/data_<week>_item_<id>.json')` 动态加载（单篇约 20KB）；分类 JSON 保留作旧页面兜底
+- **单篇文件拆分**：`report_generator.py` 为每条正文单独生成 `data_<edition>_item_<item_id>.json`，避免首次打开一篇文章就整包下载分类数据（最大一类约 2MB）
+- **预压缩**：HTML 与整份/分类数据文件生成 `.gz` 版本；单篇文件不生成 `.gz`，由 Caddy 在传输层压缩
 
 ---
 
@@ -713,8 +713,8 @@ prompt_template: |        # 摘要提示词模板
 - **摘要只做"摘"不做"编"**：抽取式摘要永远取自原文原句（按句边界收尾、附来源标记）；生成式改写是另一档改造，需外部模型与预算
 - **评分替代分类器**：`scorer.py` 的词级评分模型替代了旧版的规则分类器，评分同时完成分类
 - **两阶段过滤**：stage1 用标题+前200字快速预筛（减少全文抓取量），stage2 完整评分
-- **预压缩**：`utils.precompress()` 在生成报告时同时生成 `.gz` 版本，减小传输体积
-- **移动端轻量化**：详情按分类拆分 JSON 按需加载，初始 HTML 仅 ~70KB
+- **预压缩**：`utils.precompress()` 为 HTML 与整份/分类数据生成 `.gz` 版本；单篇正文文件不生成 `.gz`，由 Caddy 传输层压缩
+- **移动端轻量化**：详情按单篇拆分 JSON 按需加载；初始 HTML 约 450KB（模板/样式/脚本），打开一篇只取约 20KB
 
 ---
 
