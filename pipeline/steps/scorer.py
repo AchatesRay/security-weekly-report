@@ -129,18 +129,26 @@ class SecurityScorer:
         return meta
 
     def _build_content_caps(self):
-        """命中即封顶的规则（如漏洞汇总 / 补丁汇总）。
+        """命中即封顶的规则（漏洞详情 / 复现 / 汇总清单类稿件）。
 
         2026-11-14 依据选文标注证据新增：被标"漏洞详情不关注"的条目集中在
         补丁星期二汇总 / 漏洞扫描类稿件，它们靠 CVE、RCE 等强词堆到 200 分以上，
         调阈值与主题权重都拦不住，只能用硬封顶把它们打出收录线。
-        封顶值取 51 而不是 45：刚过复核线（50）、进不了收录线（80），
-        主榜不占版面，但零日线索仍能在「待复核」里查到，不丢信息。
-        规则按标题匹配（正文里顺带提一句"补丁星期二"不算）。
+
+        2026-11-15 按生产 35 条标注事件（28 条有效）扩充为 4 类：漏洞详情/通告、
+        漏洞复现/利用分析、漏洞/安全汇总清单、APT 组织揭秘/攻防演练。
+        封顶值仍取 51：刚过复核线（50）、进不了收录线（80），主榜不占版面，
+        但零日线索仍能在「待复核」里查到，不丢信息。
+
+        规则按**标题**匹配（正文里顺带提一句不算）。单条规则支持：
+
+        - ``regex``: 为真时 ``patterns`` 按正则编译，否则按字面量转义
+        - ``exclude_patterns``: 命中任一即豁免本条规则（如「在野利用 / 零日」
+          这类紧急预警不能被"漏洞详情"封顶误伤）
         """
         cfg = self.config.get("content_caps") or {}
         self.content_caps_enabled = bool(cfg.get("enabled", False))
-        self.content_cap_rules: list[tuple[str, float, re.Pattern]] = []
+        self.content_cap_rules: list[tuple[str, float, re.Pattern, re.Pattern | None]] = []
         if not self.content_caps_enabled:
             return
         for rule in cfg.get("rules") or []:
@@ -155,16 +163,34 @@ class SecurityScorer:
             except (TypeError, ValueError):
                 cap = 45.0
             name = str(rule.get("name") or "内容封顶")[:20]
-            expr = "|".join(re.escape(p) for p in sorted(patterns, key=len, reverse=True))
-            self.content_cap_rules.append((name, cap, re.compile(expr, re.I)))
+            use_regex = bool(rule.get("regex", False))
+            if use_regex:
+                expr = "|".join(f"(?:{p})" for p in patterns)
+            else:
+                expr = "|".join(re.escape(p) for p in
+                                sorted(patterns, key=len, reverse=True))
+            exclude_rx = None
+            excludes = [p for p in (rule.get("exclude_patterns") or [])
+                        if isinstance(p, str) and p.strip()]
+            if excludes:
+                if use_regex:
+                    eexpr = "|".join(f"(?:{p})" for p in excludes)
+                else:
+                    eexpr = "|".join(re.escape(p) for p in excludes)
+                exclude_rx = re.compile(eexpr, re.I)
+            self.content_cap_rules.append(
+                (name, cap, re.compile(expr, re.I), exclude_rx))
 
     def _content_cap(self, title: str) -> tuple[str, float] | tuple[None, None]:
         """返回 (规则名, 封顶分)；未命中返回 (None, None)。"""
         if not title or not self.content_cap_rules:
             return None, None
-        for name, cap, pattern in self.content_cap_rules:
-            if pattern.search(title):
-                return name, cap
+        for name, cap, pattern, exclude in self.content_cap_rules:
+            if not pattern.search(title):
+                continue
+            if exclude is not None and exclude.search(title):
+                continue
+            return name, cap
         return None, None
 
     def _build_commercial_patterns(self):

@@ -4248,7 +4248,7 @@
   "lead_max_chars": 200,
   "tail_min_total_chars": 400,
   "content_caps": {
-    "description": "命中即封顶：漏洞汇总 / 补丁汇总类稿件封顶 51（刚过复核线 50、进不了收录线 80）——不上主榜，但零日线索仍可在「待复核」里查到。2026-11-14 依据选文标注证据新增",
+    "description": "命中即封顶：漏洞汇总 / 补丁汇总 / 单个漏洞详情与复现 / APT 揭秘类稿件封顶 51（刚过复核线 50、进不了收录线 80）——不上主榜，但零日线索仍可在「待复核」里查到。2026-11-14 首次新增，2026-11-15 按 35 条选文标注扩充为 4 类",
     "enabled": true,
     "rules": [
       {
@@ -4261,6 +4261,82 @@
           "漏洞扫描",
           "漏洞汇总",
           "vulnerability scan"
+        ]
+      },
+      {
+        "name": "漏洞详情/通告",
+        "cap": 51,
+        "regex": true,
+        "patterns": [
+          "CVE[-‐]?\\s?\\d{4}[-‐]\\d{3,}",
+          "漏洞通告",
+          "漏洞预警",
+          "安全风险通告",
+          "漏洞FAQ",
+          "vulnerability advisory",
+          "security advisory"
+        ],
+        "exclude_patterns": [
+          "在野利用",
+          "已被利用",
+          "积极利用",
+          "actively exploited",
+          "exploited in the wild",
+          "in the wild",
+          "零日",
+          "0-?day",
+          "紧急",
+          "emergency"
+        ]
+      },
+      {
+        "name": "漏洞复现/利用分析",
+        "cap": 51,
+        "regex": true,
+        "patterns": [
+          "复现",
+          "漏洞利用",
+          "利用链",
+          "利用分析",
+          "深度剖析",
+          "闭环剖析",
+          "源码级修复",
+          "对抗实录",
+          "实战复盘",
+          "远程代码执行",
+          "远程执行代码",
+          "\\[remote\\]|\\[local\\]",
+          "(?<![A-Za-z])RCE(?![A-Za-z])",
+          "(?<![A-Za-z])PoC(?![A-Za-z])",
+          "proof of concept",
+          "reproduc(?:e|tion)",
+          "execute code"
+        ]
+      },
+      {
+        "name": "漏洞/安全汇总清单",
+        "cap": 51,
+        "patterns": [
+          "資安日報",
+          "安全日报",
+          "每日简报",
+          "必修高危漏洞",
+          "漏洞清单",
+          "漏洞汇总",
+          "本周漏洞",
+          "月度漏洞",
+          "安全更新汇总"
+        ]
+      },
+      {
+        "name": "APT组织揭秘/攻防演练",
+        "cap": 51,
+        "patterns": [
+          "APT情报局",
+          "深度揭秘APT",
+          "APT组织",
+          "攻防演练",
+          "红队实战复盘"
         ]
       }
     ]
