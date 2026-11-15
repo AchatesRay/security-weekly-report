@@ -340,15 +340,18 @@ svg{display:block}
 .anno-panel{display:none;gap:7px;flex-wrap:wrap;margin-top:12px}
 .anno-panel.open{display:flex}
 .anno-panel .tool-btn{height:27px;font-size:10px;padding:0 11px}
+/* 正文末尾唯一的「获取原文」入口：跳原站后由浏览器/系统返回键回到本篇 */
+.reader-source{margin-top:32px;padding-top:20px;border-top:1px solid var(--line)}
 .reader-original{
-  display:inline-flex;align-items:center;gap:10px;margin-top:22px;font-size:12px;font-weight:500;
-  color:var(--accent);text-decoration:none;
+  display:inline-flex;align-items:center;gap:9px;
+  padding:10px 18px;border:1px solid var(--accent);border-radius:22px;
+  font-size:12px;font-weight:600;color:var(--accent);text-decoration:none;
+  transition:background .2s,color .2s;
 }
-.arrow-ring{
-  width:28px;height:28px;border:1px solid currentColor;border-radius:50%;
-  display:grid;place-items:center;transition:background .2s,color .2s;
-}
-.reader-original:hover .arrow-ring{background:var(--accent);color:#fff}
+.reader-original svg{transition:transform .2s}
+.reader-original:hover{background:var(--accent);color:#fff}
+.reader-original:hover svg{transform:translateX(2px)}
+.reader-source-note{margin-top:10px;font-size:9.5px;line-height:1.7;color:var(--faint);letter-spacing:.015em}
 .reader-nav{display:flex;gap:16px;margin-top:36px;padding-top:20px;border-top:1px solid var(--line-2)}
 .reader-nav button{flex:1;min-width:0;text-align:left;border:0;background:none;padding:0;cursor:pointer;color:inherit}
 .reader-nav .nav-label{display:block;font-size:8.5px;letter-spacing:.13em;color:var(--faint);margin-bottom:6px}
@@ -403,7 +406,6 @@ html.reader-open,body.reader-open{overflow:hidden}
 .reader-mobilebar .tool-btn{flex:1 1 0;min-width:0;height:40px;padding:0 6px;justify-content:center;border-radius:20px;font-size:11.5px}
 .reader-mobilebar .tool-wrap{flex:1 1 0;min-width:0;display:flex}
 .reader-mobilebar .tool-wrap .tool-btn{width:100%}
-.reader-mobilebar .primary{background:var(--ink);border-color:var(--ink);color:var(--paper)}
 .reader-mobilebar .back{flex:0 0 auto;width:60px;padding:0 5px;background:var(--paper-2);border-color:var(--line);color:var(--ink-2);font-size:11px;gap:3px}
 .reader-mobilebar .anno-pop{top:auto;bottom:calc(100% + 13px)}
 
@@ -483,6 +485,8 @@ html.reader-open,body.reader-open{overflow:hidden}
   .reader-body table{font-size:11px}
   .reader-body th,.reader-body td{padding:6px 8px}
   .reader-end{margin-top:34px;padding-top:18px}
+  .reader-source{margin-top:28px;padding-top:18px}
+  .reader-source-note{font-size:10px}
   .anno-toggle{margin-left:0}
   .reader-nav{margin-top:30px;padding-top:18px}
   .reader-nav .nav-title{font-size:11px}
@@ -564,7 +568,6 @@ html.reader-open,body.reader-open{overflow:hidden}
             <div class="anno-pop-foot js-anno-foot">今日已标 0 条</div>
           </div>
         </span>
-        <a class="tool-btn" id="detailTopLink" href="#" target="_blank" rel="noopener noreferrer">原文 ↗</a>
       </div>
     </header>
     <div class="detail-scroll" id="detailScroll">
@@ -582,9 +585,6 @@ html.reader-open,body.reader-open{overflow:hidden}
       <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m15 18-6-6 6-6"/></svg>
     </button>
     <div class="reader-bar-mid" id="readerBarMid"></div>
-    <a class="round-btn" id="readerTopLink" href="#" target="_blank" rel="noopener noreferrer" aria-label="阅读原文">
-      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M7 17 17 7M8 7h9v9"/></svg>
-    </a>
   </header>
   <div class="reader-scroll" id="readerScroll">
     <div class="reader-inner" id="readerInner"></div>
@@ -601,7 +601,6 @@ html.reader-open,body.reader-open{overflow:hidden}
         <div class="anno-pop-foot js-anno-foot">今日已标 0 条</div>
       </div>
     </span>
-    <a class="tool-btn primary" id="readerMobileLink" href="#" target="_blank" rel="noopener noreferrer">阅读原文</a>
     <button class="tool-btn back" id="readerBackMobile" type="button" aria-label="返回列表"><span aria-hidden="true">←</span> 返回</button>
   </div>
 </article>
@@ -636,7 +635,7 @@ BRIEF.items = _allItems;
   var accepted = D.items.filter(function(x){ return x.dec !== 'review'; });
   var reviews = D.items.filter(function(x){ return x.dec === 'review'; });
 
-  var state = { filter:'all', list:[], current:null, lastFocus:null, closing:false };
+  var state = { filter:'all', list:[], current:null, lastFocus:null, closing:false, pendingScroll:null, pendingScrollId:null, scrollOwner:null };
 
   function isDesktop(){ return window.matchMedia('(min-width: 961px)').matches; }
   function esc(s){
@@ -802,8 +801,8 @@ BRIEF.items = _allItems;
     };
   }
   function loadFavoriteState(){
-    if (!_favEnabled) { _favLoaded = false; updateFavUI(); return; }
-    _favApi('GET', '/api/favorites').then(function(data){
+    if (!_favEnabled) { _favLoaded = false; updateFavUI(); return Promise.resolve(); }
+    return _favApi('GET', '/api/favorites').then(function(data){
       _favByUrl = {}; _favById = {}; _favSynthetic = {};
       (data.items || []).forEach(function(it){
         if (!it.url) return;
@@ -1193,6 +1192,12 @@ BRIEF.items = _allItems;
       + (kind ? '<span class="lede-kind">' + esc(kind) + '</span>' : '') + '</div>'
       + '<p>' + esc(ledeText) + '</p></div>'
       + '<div class="reader-body">' + body + '</div>'
+      + '<div class="reader-source">'
+      + '<a class="reader-original" data-orig="1" href="' + esc(item.url || '#') + '" rel="noreferrer">获取原文'
+      + '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14M13 6l6 6-6 6"/></svg>'
+      + '</a>'
+      + '<p class="reader-source-note">在原站阅读全文；用浏览器或系统返回键可回到本篇，阅读位置保留。</p>'
+      + '</div>'
       + '<div class="reader-end">'
       + '<div class="reader-tags">' + tags + '</div>'
       + '<div class="anno-panel">'
@@ -1200,8 +1205,6 @@ BRIEF.items = _allItems;
       + '<button class="tool-btn" type="button" data-anno="reject">不该收录</button>'
       + '<button class="tool-btn" type="button" data-anno="clear">撤销</button>'
       + '</div>'
-      + '<a class="reader-original" href="' + esc(item.url || '#') + '" target="_blank" rel="noopener noreferrer">阅读原文'
-      + '<span class="arrow-ring"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14M13 6l6 6-6 6"/></svg></span></a>'
       + nav + scoreBox
       + '<p class="reader-foot">本文由安全态势感知系统自动采集与提炼，信息仅供参考。原文版权归原作者及发布机构所有。</p>'
       + '</div>';
@@ -1213,6 +1216,8 @@ BRIEF.items = _allItems;
       im.addEventListener('error', function(){ this.style.display = 'none'; });
     });
     $$('a', root).forEach(function(a){
+      // 「获取原文」需同标签跳转（否则返回时回不到本篇），不能被强制新开
+      if (a.hasAttribute('data-orig')) { a.removeAttribute('target'); a.setAttribute('rel', 'noreferrer'); return; }
       a.target = '_blank';
       a.rel = 'noopener noreferrer';
     });
@@ -1301,11 +1306,9 @@ BRIEF.items = _allItems;
     $('#detailBarMeta').innerHTML = '<span class="cat-dot" style="--c:' + c.color + '"></span>'
       + '<span class="t">' + esc(c.name) + '</span><span class="sep">·</span><span>' + esc(item.source) + '</span>';
     actions.hidden = false;
-    $('#detailTopLink').href = item.url || '#';
     inner.innerHTML = articleHtml(item);
     enhanceArticle(inner);
-    $('#detailScroll').scrollTop = 0;
-    $('#detailProgress').style.width = '0%';
+    applyPendingScroll('#detailScroll', '#detailProgress', item);
     inner.classList.toggle('is-loading', !item.html && !item._detailLoaded);
     syncFavButtons();
     renderAnnoState();
@@ -1346,10 +1349,7 @@ BRIEF.items = _allItems;
       + '<span class="t">' + esc(c.name) + ' · ' + esc(item.source) + '</span>';
     $('#readerInner').innerHTML = articleHtml(item);
     enhanceArticle($('#readerInner'));
-    $('#readerTopLink').href = item.url || '#';
-    $('#readerMobileLink').href = item.url || '#';
-    $('#readerScroll').scrollTop = 0;
-    $('#mProgress').style.width = '0%';
+    applyPendingScroll('#readerScroll', '#mProgress', item);
     $('#readerInner').classList.toggle('is-loading', !item.html && !item._detailLoaded);
     syncFavButtons();
     renderAnnoState();
@@ -1362,6 +1362,79 @@ BRIEF.items = _allItems;
       });
     }
   }
+  /* ── 滚动位置：从原站返回时恢复到同一篇的阅读位置 ────── */
+  function applyPendingScroll(scrollSel, barSel, item){
+    var el = $(scrollSel);
+    if (!el) return;
+    var top = state.pendingScroll;
+    // 待恢复位置只属于从原站返回的那一篇：用户先点了别的条目就作废
+    if (top != null && state.pendingScrollId && state.pendingScrollId !== item.id){
+      state.pendingScroll = null; state.pendingScrollId = null; top = null;
+    }
+    // 正文懒加载完成后会重渲染本篇：同一篇不能把读者已到位置抹回顶部
+    if (top != null) el.scrollTop = top;
+    else if (state.scrollOwner !== item.id) el.scrollTop = 0;
+    state.scrollOwner = item.id;
+    updateProgress(el, $(barSel));
+    if (top == null) return;
+    // 首帧布局未完成时 scrollTop 会被夹到较小值：短间隔重试直到到位；
+    // 正文仍是懒加载状态就保留 pendingScroll，等正文到位重渲染时再恢复
+    var tries = 0;
+    function attempt(){
+      var want = state.pendingScroll;
+      if (want == null || !el.isConnected) return;
+      if (state.pendingScrollId && state.pendingScrollId !== item.id) return;
+      el.scrollTop = want;
+      updateProgress(el, $(barSel));
+      if (Math.abs(el.scrollTop - want) <= 1){ state.pendingScroll = null; state.pendingScrollId = null; return; }
+      if (++tries < 8){ setTimeout(attempt, 60); return; }
+      // 重试完仍够不着：正文已到位说明本就没有那么长，否则留给下一次重渲染
+      if (item.html || item._detailLoaded){ state.pendingScroll = null; state.pendingScrollId = null; }
+    }
+    requestAnimationFrame(attempt);
+  }
+
+  /* ── 「获取原文」：同标签跳原站，返回后回到本篇 ───── */
+  var RETURN_KEY = 'sec_article_return';
+  function saveArticleReturn(){
+    if (!state.current) return;
+    var el = isDesktop() ? $('#detailScroll') : $('#readerScroll');
+    try {
+      sessionStorage.setItem(RETURN_KEY, JSON.stringify({
+        w: _currentWeek, id: state.current.id, top: el ? Math.round(el.scrollTop) : 0, at: Date.now()
+      }));
+    } catch(e) {}
+  }
+  function peekArticleReturn(){
+    try {
+      var raw = sessionStorage.getItem(RETURN_KEY);
+      if (!raw) return null;
+      var d = JSON.parse(raw);
+      if (!d || !d.id || d.w !== _currentWeek) return null;
+      if (!d.at || Math.abs(Date.now() - d.at) > 6 * 3600 * 1000) return null;
+      return d;
+    } catch(e) { return null; }
+  }
+  function clearArticleReturn(){
+    try { sessionStorage.removeItem(RETURN_KEY); } catch(e) {}
+  }
+  function restoreArticleReturn(){
+    var back = peekArticleReturn();
+    if (!back) return false;
+    var item = byId[back.id] || _favById[back.id];
+    if (!item) return false;        // 收藏列表还没拉回来时，等下一轮再试
+    clearArticleReturn();
+    state.pendingScroll = back.top || 0;
+    state.pendingScrollId = item.id;
+    if (isDesktop()) selectItem(item.id, { scroll:false });
+    else {
+      // 不压历史：把当前条目的 state 置空，阅读层里按「返回」才是关闭阅读层而不是离开本页
+      showReader(item, {});
+      try { history.replaceState(null, '', '#a=' + encodeURIComponent(item.id)); } catch(e) {}
+    }
+    return true;
+  }
+
   function pushReaderState(id){
     try { history.pushState({ reader:id }, '', '#a=' + encodeURIComponent(id)); }
     catch(e) { setHash(id); }
@@ -1410,6 +1483,10 @@ BRIEF.items = _allItems;
       }, 350);
     } else closeReader();
   }
+  window.addEventListener('pageshow', function(e){
+    // bfcache 回来的页面阅读态还在，不需要重建；清掉存档避免下次误恢复
+    if (e.persisted) clearArticleReturn();
+  });
   window.addEventListener('popstate', function(e){
     if (document.body.classList.contains('reader-open')) { closeReader(true); return; }
     var st = e.state;
@@ -1658,6 +1735,17 @@ BRIEF.items = _allItems;
   /* ── 事件 ─────────────────────────────────────────── */
   document.addEventListener('click', function(e){
     var t = e.target;
+    var orig = t.closest ? t.closest('a[data-orig]') : null;
+    if (orig) {
+      // 同标签跳转，浏览器/系统返回键才能回到本篇；⌘/Ctrl/Shift 点击仍走浏览器默认（新标签）
+      if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+      var origHref = orig.getAttribute('href');
+      e.preventDefault();
+      if (!origHref || origHref === '#') { toast('该条目没有可用的原文链接'); return; }
+      saveArticleReturn();
+      location.href = origHref;
+      return;
+    }
     var annoEntry = t.closest ? t.closest('.js-anno-btn') : null;
     if (annoEntry) {
       var wrap = annoEntry.closest('.tool-wrap');
@@ -1766,13 +1854,15 @@ BRIEF.items = _allItems;
   });
 
   /* ── 阅读进度 ─────────────────────────────────────── */
+  function updateProgress(scrollEl, barEl){
+    if (!scrollEl || !barEl) return;
+    var max = scrollEl.scrollHeight - scrollEl.clientHeight;
+    var pct = max > 0 ? Math.max(0, Math.min(100, scrollEl.scrollTop / max * 100)) : 0;
+    barEl.style.width = pct + '%';
+  }
   function bindProgress(scrollEl, barEl){
     if (!scrollEl || !barEl) return;
-    scrollEl.addEventListener('scroll', function(){
-      var max = scrollEl.scrollHeight - scrollEl.clientHeight;
-      var pct = max > 0 ? Math.max(0, Math.min(100, scrollEl.scrollTop / max * 100)) : 0;
-      barEl.style.width = pct + '%';
-    }, { passive:true });
+    scrollEl.addEventListener('scroll', function(){ updateProgress(scrollEl, barEl); }, { passive:true });
   }
   bindProgress($('#detailScroll'), $('#detailProgress'));
   bindProgress($('#readerScroll'), $('#mProgress'));
@@ -1851,20 +1941,25 @@ BRIEF.items = _allItems;
   renderFilters();
   renderIndex();
   updateFavUI();
-  loadFavoriteState();
+  var _favReady = loadFavoriteState() || Promise.resolve();
+  // 返回恢复：收藏条目要等收藏列表到位才能按 id 找到
+  _favReady.then(function(){ if (peekArticleReturn()) restoreArticleReturn(); });
   loadAnnotations();
   (function initSelection(){
+    // 1) 从原站返回：按存下的 id + 滚动位置直接回到本篇（收藏未拉完时等下一轮）
+    var back = peekArticleReturn();
+    if (back && restoreArticleReturn()) return;
+    // 2) 普通打开：有 #a= 就定位到该篇（移动端也重开阅读层），否则桌面选头条
     var m = /[#&]a=([^&]+)/.exec(location.hash);
+    var id = '';
+    if (m) { try { id = decodeURIComponent(m[1]); } catch(e) {} }
+    var item = id ? (byId[id] || _favById[id]) : null;
     if (isDesktop()) {
-      if (m) {
-        var id = '';
-        try { id = decodeURIComponent(m[1]); } catch(e) {}
-        if (id && state.list.some(function(x){ return x.id === id; })) {
-          selectItem(id, { scroll:true });
-          return;
-        }
-      }
+      if (item) { selectItem(item.id, { scroll:true }); if (back) clearArticleReturn(); return; }
       selectFirst();
+    } else if (item) {
+      showReader(item, { push:true });
+      if (back) clearArticleReturn();
     }
   })();
 })();
