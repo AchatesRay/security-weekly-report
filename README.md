@@ -250,9 +250,13 @@ SecurityInfo/
 | 漏洞/安全汇总清单 | 資安日報、安全日报、必修高危漏洞清单、漏洞汇总 | 360「200+ 漏洞清单」、iThome 日報 |
 | APT组织揭秘/攻防演练 | APT情报局、深度揭秘APT、APT组织、攻防演练 | 360「APT-C-01 毒云藤」 |
 
-「漏洞详情/通告」带 `exclude_patterns`：标题含「在野利用 / 已被利用 / 零日 / 0-day /
-紧急 / in the wild / actively exploited」时**不封顶**——这类是真正的紧急预警，不能被
-“漏洞详情”规则误伤（如「Chrome 漏洞在野利用通告」）。
+两处豁免（`exclude_patterns`）：
+
+- 「漏洞详情/通告」：标题含「在野利用 / 已被利用 / 零日 / 0-day / 紧急 / in the wild /
+  actively exploited」时**不封顶**——这类是真正的紧急预警，不能被“漏洞详情”规则误伤
+  （如「Chrome 漏洞在野利用通告」）。
+- 「漏洞复现/利用分析」：标题含「benchmark / 基准」时不封顶——学术基准/评测类研究稿
+  不是漏洞复现稿（如「CyberBinGym 基准」「CrossPloit: A Benchmark」）。
 
 #### 入选依据（`score_breakdown`）
 

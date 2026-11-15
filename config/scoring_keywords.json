@@ -4311,6 +4311,10 @@
           "proof of concept",
           "reproduc(?:e|tion)",
           "execute code"
+        ],
+        "exclude_patterns": [
+          "benchmark",
+          "基准"
         ]
       },
       {
