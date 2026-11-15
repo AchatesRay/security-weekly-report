@@ -9,7 +9,7 @@
 <title>网络安全日报 · {{ week_str }}</title>
 <style>
 /* ─────────────────────────────────────────────────────────────
-   紧凑双栏工作台：左侧情报索引，右侧常驻阅读。
+   紧凑双栏工作台：左侧列表，右侧常驻阅读。
    纸感底、墨色字、发丝线；不用卡片和阴影堆叠。
    ───────────────────────────────────────────────────────────── */
 :root{
@@ -134,19 +134,18 @@ svg{display:block}
 
 /* ── 刊头（紧凑） ─────────────────────────────────────── */
 .issue-head{
-  flex:0 0 auto;display:flex;align-items:flex-end;justify-content:space-between;gap:48px;
-  padding:22px var(--pad) 20px;border-bottom:1px solid var(--line);background:var(--paper);
+  flex:0 0 auto;display:flex;align-items:flex-end;justify-content:space-between;gap:36px;
+  padding:12px var(--pad) 11px;border-bottom:1px solid var(--line);background:var(--paper);
 }
 .issue-left{min-width:0}
-.kicker{font-size:9.5px;font-weight:600;letter-spacing:.2em;color:var(--muted);text-transform:uppercase;margin-bottom:12px}
 .issue-title-row{display:flex;align-items:baseline;gap:14px;flex-wrap:wrap}
-.issue-head h1{font-family:var(--font-display);font-size:42px;line-height:1;font-weight:600;letter-spacing:-.052em;white-space:nowrap;font-optical-sizing:auto}
+.issue-head h1{font-family:var(--font-display);font-size:34px;line-height:1;font-weight:600;letter-spacing:-.05em;white-space:nowrap;font-optical-sizing:auto}
 .issue-week{font-size:10px;color:var(--muted);letter-spacing:.09em;white-space:nowrap}
 .issue-right{text-align:right;max-width:430px;min-width:0}
-.issue-right .deck{font-size:12.5px;line-height:1.65;color:var(--muted);letter-spacing:.005em}
+.issue-right .deck{font-size:12px;line-height:1.55;color:var(--muted);letter-spacing:.005em}
 .issue-right .deck b{color:var(--ink);font-weight:500}
 .deck-short{display:none}
-.meta-row{margin-top:9px;display:flex;align-items:center;justify-content:flex-end;flex-wrap:wrap;gap:0 16px;font-size:10px;letter-spacing:.04em;color:var(--faint)}
+.meta-row{margin-top:6px;display:flex;align-items:center;justify-content:flex-end;flex-wrap:wrap;gap:0 16px;font-size:10px;letter-spacing:.04em;color:var(--faint)}
 .meta-row b{font-weight:500;color:var(--ink-2);font-variant-numeric:tabular-nums}
 .meta-live{display:inline-flex;align-items:center;gap:6px}
 .live-dot{width:5px;height:5px;border-radius:50%;background:var(--accent);box-shadow:0 0 0 0 rgba(var(--accent-rgb),.35);animation:pulse 2.8s infinite}
@@ -162,26 +161,18 @@ svg{display:block}
   width:var(--pane-w);flex:0 0 auto;min-width:0;min-height:0;
   display:flex;flex-direction:column;background:var(--paper);
 }
-.pane-head{
-  flex:0 0 auto;display:flex;align-items:flex-end;justify-content:space-between;gap:12px;
-  padding:15px 16px 11px;border-bottom:1px solid var(--line);
-}
-.pane-head h2{font-family:var(--font-display);font-size:17px;line-height:1.25;font-weight:600;letter-spacing:-.028em}
-.pane-head p{margin-top:2px;font-size:10px;color:var(--muted);letter-spacing:.02em}
-.pane-hint{font-size:9px;color:var(--faint);letter-spacing:.12em;white-space:nowrap;padding-bottom:2px}
-
 .filterbar{flex:0 0 auto;border-bottom:1px solid var(--line);background:var(--paper)}
 .filter-inner{display:flex;align-items:center;flex-wrap:wrap;padding:0 14px;scrollbar-width:none;-ms-overflow-style:none}
 .filter-inner::-webkit-scrollbar{display:none}
 .filter{
   appearance:none;border:0;border-bottom:1.5px solid transparent;background:none;
-  padding:10px 0;margin-right:17px;font-size:11px;font-weight:500;color:var(--muted);
+  padding:10px 0;margin-right:18px;font-size:13px;font-weight:500;color:var(--muted);
   cursor:pointer;white-space:nowrap;display:inline-flex;align-items:center;gap:5px;
   transition:color .2s var(--ease),border-color .2s var(--ease);
 }
 .filter:hover{color:var(--ink)}
 .filter[aria-selected="true"]{color:var(--ink);border-bottom-color:var(--ink)}
-.filter .n{font-size:9.5px;color:var(--faint);font-variant-numeric:tabular-nums}
+.filter .n{font-size:10.5px;color:var(--faint);font-variant-numeric:tabular-nums}
 .filter[aria-selected="true"] .n{color:var(--muted)}
 .filter.is-review[aria-selected="true"]{border-bottom-color:var(--amber);color:var(--amber)}
 .filter.is-review .n{color:var(--amber);opacity:.7}
@@ -435,30 +426,25 @@ html.reader-open,body.reader-open{overflow:hidden}
   body{height:auto;min-height:100vh;display:block;overflow:auto}
   .topbar{position:sticky;top:0;z-index:60;background:var(--bar-bg);backdrop-filter:blur(20px) saturate(180%);-webkit-backdrop-filter:blur(20px) saturate(180%)}
   .top-date{display:none}
-  .issue-head{display:block;padding:28px 20px 22px}
-  .kicker{font-size:9px;letter-spacing:.18em;margin-bottom:16px}
-  .issue-head h1{font-size:clamp(38px,10.8vw,52px);letter-spacing:-.05em;white-space:normal}
-  .issue-week{font-size:9.5px}
-  .issue-right{margin-top:16px;max-width:none;text-align:left}
-  .issue-right .deck{font-size:13.5px;line-height:1.65}
+  .issue-head{display:block;padding:14px 20px 12px}
+  .issue-head h1{font-size:clamp(29px,8.4vw,36px);letter-spacing:-.048em;white-space:normal}
+  .issue-week{font-size:9px}
+  .issue-right{margin-top:8px;max-width:none;text-align:left}
+  .issue-right .deck{font-size:12.5px;line-height:1.55}
   .deck-full{display:none}
   .deck-short{display:inline}
-  .meta-row{margin-top:14px;justify-content:flex-start;gap:0 14px;font-size:9.5px}
+  .meta-row{margin-top:8px;justify-content:flex-start;gap:0 14px;font-size:9.5px}
   .meta-tools{display:inline-flex;margin-left:auto;padding-left:0;border-left:0}
   .meta-tools .icon-btn{width:28px;height:28px}
   .workspace{display:block;height:auto;background:var(--paper)}
   .list-pane{width:auto;height:auto;display:block;border-right:0}
-  .pane-head{padding:22px 20px 8px;border-bottom:0}
-  .pane-head h2{font-size:20px}
-  .pane-head p{font-size:10.5px}
-  .pane-hint{display:none}
   .filterbar{
     position:sticky;top:0;z-index:40;background:var(--bar-bg);
     backdrop-filter:blur(20px) saturate(180%);-webkit-backdrop-filter:blur(20px) saturate(180%);
     border-top:1px solid var(--line);border-bottom:1px solid var(--line);
   }
   .filter-inner{flex-wrap:nowrap;overflow-x:auto;padding:0 28px 0 20px;-webkit-mask-image:linear-gradient(90deg,#000 92%,transparent);mask-image:linear-gradient(90deg,#000 92%,transparent)}
-  .filter{padding:12px 0;margin-right:18px;font-size:11.5px}
+  .filter{padding:12px 0;margin-right:20px;font-size:14.5px}
   .list-scroll{overflow:visible;height:auto}
   .group-head{position:static;padding:20px 20px 8px;background:none;backdrop-filter:none;-webkit-backdrop-filter:none;border-bottom:1px solid var(--line)}
   .group-title{font-size:16px}
@@ -500,7 +486,7 @@ html.reader-open,body.reader-open{overflow:hidden}
   .toast{bottom:calc(20px + env(safe-area-inset-bottom));font-size:11.5px;padding:9px 16px}
 }
 @media (min-width:700px) and (max-width:960px){
-  .topbar-inner,.issue-head,.pane-head,.filter-inner,.list-scroll{max-width:760px;margin-left:auto;margin-right:auto;width:100%}
+  .topbar-inner,.issue-head,.filter-inner,.list-scroll{max-width:760px;margin-left:auto;margin-right:auto;width:100%}
 }
 @media (prefers-reduced-motion:reduce){
   *,*::before,*::after{animation-duration:.001ms!important;transition-duration:.001ms!important;scroll-behavior:auto!important}
@@ -511,7 +497,6 @@ html.reader-open,body.reader-open{overflow:hidden}
 
 <header class="issue-head">
   <div class="issue-left">
-    <div class="kicker" id="kicker">SECURITY BRIEFING · NO.046</div>
     <div class="issue-title-row">
       <h1>网络安全日报</h1>
       <span class="issue-week" id="issueWeek">本期</span>
@@ -539,13 +524,6 @@ html.reader-open,body.reader-open{overflow:hidden}
 
 <div class="workspace" id="workspace">
   <aside class="list-pane" id="listPane">
-    <div class="pane-head">
-      <div>
-        <h2 id="indexTitle">情报索引</h2>
-        <p id="indexSub">120 条 · 按主题编排</p>
-      </div>
-      <span class="pane-hint" id="paneHint">按相关性</span>
-    </div>
     <div class="filterbar">
       <div class="filter-inner" id="filters" role="tablist" aria-label="按主题筛选"></div>
     </div>
@@ -712,7 +690,6 @@ BRIEF.items = _allItems;
   (function fillMasthead(){
     var m = D.meta;
     if ($('#topDate')) $('#topDate').textContent = m.edition.replace(/-/g, '.') + ' ' + m.weekday;
-    $('#kicker').textContent = 'SECURITY BRIEFING · NO.' + String(m.week).padStart(3, '0');
     $('#issueWeek').textContent = '第 ' + m.week + ' 周';
     $('#statSources').textContent = m.sources;
     $('#statTotal').textContent = m.total;
@@ -943,13 +920,6 @@ BRIEF.items = _allItems;
       + '<span class="group-title">' + esc(c.name) + '</span>'
       + '<span class="group-count tnum">' + count + ' 条</span></div>';
   }
-  function paneCopy(){
-    if (state.filter === 'all') return ['情报索引', state.list.length + ' 条 · 按主题编排'];
-    if (state.filter === 'review') return ['待复核', state.list.length + ' 条 · 评分 50–79，等待人工判断'];
-    if (state.filter === 'saved') return ['我的收藏', state.list.length + ' 条 · 已同步到服务器'];
-    var c = catOf(parseInt(state.filter.split(':')[1], 10));
-    return [c.name, state.list.length + ' 条 · 近 ' + D.meta.windowDays + ' 天'];
-  }
   function renderIndex(){
     state.list = itemsFor(state.filter);
     var html = '';
@@ -983,10 +953,6 @@ BRIEF.items = _allItems;
         if (row) row.classList.add('is-anno-reject');
       }
     });
-    var copy = paneCopy();
-    $('#indexTitle').textContent = copy[0];
-    $('#indexSub').textContent = copy[1];
-    $('#paneHint').textContent = state.list.length ? '按相关性' : '';
     if (state.current) markActive(state.current.id);
   }
   function markActive(id){
