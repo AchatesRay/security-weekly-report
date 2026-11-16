@@ -1,15 +1,15 @@
 {
   "cisa_kev_fortinet": {
-    "decision": "accepted",
-    "raw_score": 182.2
+    "decision": "filtered",
+    "raw_score": 45.0
   },
   "project_zero_exploit": {
-    "decision": "accepted",
-    "raw_score": 206.2
+    "decision": "filtered",
+    "raw_score": 45.0
   },
   "unit42_ransomware": {
-    "decision": "accepted",
-    "raw_score": 242.2
+    "decision": "filtered",
+    "raw_score": 45.0
   },
   "msrc_patch_tuesday": {
     "decision": "filtered",
@@ -52,12 +52,12 @@
     "raw_score": 36.3
   },
   "moveit_zero_day": {
-    "decision": "accepted",
-    "raw_score": 109.2
+    "decision": "filtered",
+    "raw_score": 45.0
   },
   "chrome_zero_day": {
-    "decision": "accepted",
-    "raw_score": 142.5
+    "decision": "filtered",
+    "raw_score": 45.0
   },
   "k8s_ingress": {
     "decision": "accepted",
@@ -72,8 +72,8 @@
     "raw_score": 37.9
   },
   "openssh_rce": {
-    "decision": "accepted",
-    "raw_score": 87.0
+    "decision": "filtered",
+    "raw_score": 45.0
   },
   "macos_re": {
     "decision": "filtered",
@@ -88,8 +88,8 @@
     "raw_score": 0.0
   },
   "fin7_zero_day": {
-    "decision": "accepted",
-    "raw_score": 236.1
+    "decision": "filtered",
+    "raw_score": 45.0
   },
   "nsa_zero_trust": {
     "decision": "accepted",

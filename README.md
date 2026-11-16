@@ -234,29 +234,39 @@ SecurityInfo/
 | 键 | 说明 |
 |---|---|
 | `enabled` | 总开关 |
+| `keep_patterns[]` | 豁免白名单，**先于所有规则生效**：命中任一条即不封顶（AI/LLM、Agent、周报资讯、红队/攻防/C2/方法论、政策法规、厂商资质、benchmark 等） |
 | `rules[].name` | 规则名（会显示在详情页「入选依据」里） |
 | `rules[].cap` | 封顶分。取 51~79 时条目落入「待复核」（仍可见）；低于 50 则直接丢弃，报告里一条都看不到。当前一律 45 |
 | `rules[].patterns` | **只匹配标题**的关键词（正文里顺带提一句不算） |
 | `rules[].regex` | 可选，默认 `false`。为 `true` 时 `patterns` / `exclude_patterns` 按正则编译，否则按字面量转义 |
 | `rules[].exclude_patterns` | 可选。命中任一条即**豁免**本规则（只豁免本条，后续规则继续比对） |
 
-当前共 5 条规则（2026-11-14 首条，2026-11-15 按生产 35 条选文标注扩充到 4 类），**均封顶 45**——低于复核线 50，命中即丢弃，既不进主榜也不进「待复核」（用户 2026-11-15 明确要求）：
+当前共 4 条规则（2026-11-16 按用户选文口径重写），**均封顶 45**——低于复核线 50，
+命中即丢弃，既不进主榜也不进「待复核」（用户明确要求“不关注的直接丢弃”）：
 
-| 规则 | 命中条件（标题） | 依据 |
-|---|---|---|
-| 漏洞汇总/补丁汇总 | 补丁星期二、Patch Tuesday、补丁日、漏洞扫描、漏洞汇总 | 2026-11-14 标注：这类稿 `keyword_raw` 171~390，raw_score 最高 302 |
-| 漏洞详情/通告 | CVE 编号、「漏洞通告 / 漏洞预警 / 安全风险通告 / 漏洞FAQ / security advisory」 | 2026-11-15 标注：7-Zip、GPUStack、Grafana 等 7 条 |
-| 漏洞复现/利用分析 | 复现、漏洞利用、利用链、深度剖析、实战复盘、RCE、PoC 等 | 先知/补天/Exploit-DB 的复现稿 8 条 |
-| 漏洞/安全汇总清单 | 資安日報、安全日报、必修高危漏洞清单、漏洞汇总 | 360「200+ 漏洞清单」、iThome 日報 |
-| APT组织揭秘/攻防演练 | APT情报局、深度揭秘APT、APT组织、攻防演练 | 360「APT-C-01 毒云藤」 |
+| 规则 | 命中条件（标题） |
+|---|---|
+| 漏洞通告/补丁/复现 | 漏洞、CVE 编号、补丁、修复、零日、RCE、PoC、复现、利用分析、advisory、patch、vulnerability、flaw、exploit、security bulletin |
+| 勒索软件事件 | 勒索、ransomware、ransom、LockBit、麒麟、Rhysida、Cerber 等 |
+| 恶意软件/钓鱼/挖矿 | 恶意软件、木马、钓鱼、后门、挖矿、病毒、蠕虫、僵尸网络、投毒、malware、phishing、malicious、trojan、botnet、spyware、rootkit、infostealer、crypto-mining 等 |
+| 数据泄露/攻击事件 | 泄露、攻击、入侵、遭、瘫痪、事件、breach、leak、hack、compromised、stolen、exfiltrat、incident、DDoS、sabotage、attack 等 |
 
-两处豁免（`exclude_patterns`）：
+**白名单 `keep_patterns`（关键）**：用户要留的题材和不想要的题材会共用同一批词——
+典型是「AI 只改动 7 个神经元，就能埋下隐藏后门」命中“后门”但属于 AI 安全研究。
+因此命中白名单即豁免全部封顶：AI/LLM、Agent、大模型/智能体、提示注入/越狱/神经元、
+主流模型名、微调、MCP、编码代理、机器学习/神经网络、周报资讯（周报/一周/牛览/安全419/
+盘点/速览）、攻防方法与工具（红队/攻防/C2/武器化/方法论/审计/防御 + 英文 red team、
+pentest、threat hunt、detection engineering、hardening、attack surface）、政策法规标准、
+厂商资质（获评/证书/榜单）、benchmark/基准。
 
-- 「漏洞详情/通告」：标题含「在野利用 / 已被利用 / 零日 / 0-day / 紧急 / in the wild /
-  actively exploited」时**不封顶**——这类是真正的紧急预警，不能被“漏洞详情”规则误伤
-  （如「Chrome 漏洞在野利用通告」）。
-- 「漏洞复现/利用分析」：标题含「benchmark / 基准」时不封顶——学术基准/评测类研究稿
-  不是漏洞复现稿（如「CyberBinGym 基准」「CrossPloit: A Benchmark」）。
+**英文词必须单独写**：评分（step 6）跑在翻译（step 8）之前，`content_caps` 看到的是
+原始英文标题；只写中文词会让英文来稿整类漏网（发布后发现滚动库里残留 10 条英文
+“漏洞/恶意软件”稿，因为中文标题是后来才生成的）。改规则时中英文都要补，
+`scripts/scoring_golden_test.py` 的样本也包含英文案例。
+
+白名单是“宁可放过”的对冲：少数带 AI 字样的勒索/泄露稿会留在榜上
+（如「AI 将改变勒索软件策略」），这是刻意取舍——误杀 AI 安全内容的代价更高。
+若要把封顶改成“进了待复核让人工判断”，把 `cap` 提到 51~79 即可，不必改代码。
 
 #### 入选依据（`score_breakdown`）
 

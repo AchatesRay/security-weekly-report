@@ -26,9 +26,13 @@ CASES_PATH = Path(__file__).with_name("scoring_golden_cases.json")
 EXPECTED_PATH = Path(__file__).with_name("scoring_golden_expected.json")
 
 # 与业务语义绑定的硬断言：这几条不能靠快照“跟着代码改”
+#
+# 2026-11-16 调整：用户明确“漏洞详情/通告、勒索事件不关注”，
+# content_caps 新增 keep_patterns 白名单与 4 条封顶规则后，
+# 这两条（KEV 漏洞通告、零日利用深度分析）按预期变为 filtered。
 HARD_EXPECTATIONS = {
-    "cisa_kev_fortinet": "accepted",
-    "project_zero_exploit": "accepted",
+    "cisa_kev_fortinet": "not_accepted",
+    "project_zero_exploit": "not_accepted",
     "vendor_launch_platform": "not_accepted",
     "gartner_award": "not_accepted",
     "news_roundup": "not_accepted",

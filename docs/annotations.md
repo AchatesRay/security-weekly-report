@@ -166,3 +166,24 @@ curl -u "$env:CONFIG_USERNAME:$env:CONFIG_PASSWORD" `
   item_id（命中规则的 19 条 + 被标注 reject 的 22 条，有重叠去重），图片目录删 15 个；
   随后只重渲染（不跑采集/翻译）并替换稳定链接与当日归档，页面 120 条 + 41 条待复核。
   “基准/benchmark”类研究稿豁免（CyberBinGym、CrossPloit 保留）。
+
+### 2026-11-16：按选文口径重写 `content_caps`（4 条规则 + 白名单）
+
+- **缘起**：用户反馈「威胁情报类占了 73 条，很多都是我不需要的」，并明确保留/丢弃口径——
+  保留 AI/LLM 安全、周报资讯汇总、攻防技术与工具、政策标准、厂商产品资质；
+  丢弃勒索软件事件、恶意软件/钓鱼/挖矿、数据泄露/攻击事件、漏洞通告/补丁，且**直接丢弃**、
+  不上屏也不进「待复核」。
+- **改动**：`content_caps` 由 5 条定向规则（漏洞汇总/详情/复现/清单/APT）重写为 4 条**主题规则**
+  （漏洞通告/补丁/复现、勒索软件事件、恶意软件/钓鱼/挖矿、数据泄露/攻击事件），仍全部 `cap=45`；
+  新增 `keep_patterns` 白名单（`pipeline/steps/scorer.py::_content_cap` 先查白名单再匹配规则），
+  解决「同一批词既出现在不关注的通告里、也出现在要保留的 AI/攻防文章里」的冲突——
+  典型是「AI 只改动 7 个神经元埋后门」不能被“后门/恶意软件”误伤。
+- **英文覆盖**：评分（step 6）在翻译（step 8）之前，规则看到的是原始英文标题。首版只写中文词，
+  发布后发现滚动库残留 10 条英文漏洞/恶意软件稿（报告上显示的是中文标题，事后才看出来）。
+  已为四类规则补 malware/phishing/breach/hack/attack/patch/vulnerability/flaw 等英文词，
+  白名单补 red team/pentest/threat hunt/detection engineering/hardening/attack surface 等；
+  回归样本从 29 条变化增加到 45 条（新增的 16 条全是英文稿）。
+- **回归**：`scripts/scoring_golden_test.py` 通过（`cisa_kev_fortinet`、`project_zero_exploit`
+  的业务断言按新口径改为 `not_accepted`）；当日 100 条上屏内容复算，14 条命中规则、
+  其中 10 条在滚动库里被清掉（另 4 条被白名单豁免：人工智能/编码代理类）。清理后重跑
+  `--skip-fetch`：滚动库 147→92、页面 120→91 条，详情页 0 条残留规则命中。

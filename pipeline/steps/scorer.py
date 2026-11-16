@@ -149,6 +149,15 @@ class SecurityScorer:
         cfg = self.config.get("content_caps") or {}
         self.content_caps_enabled = bool(cfg.get("enabled", False))
         self.content_cap_rules: list[tuple[str, float, re.Pattern, re.Pattern | None]] = []
+        # 白名单（2026-11-16）：命中即豁免所有封顶规则。用于“同一批词既出现在
+        # 不想要的漏洞通告里、也出现在想保留的 AI/攻防文章里”的场景，
+        # 如「AI 只改动 7 个神经元埋后门」不能被“恶意软件/后门”封顶误伤。
+        self.content_keep_rx: re.Pattern | None = None
+        keeps = [p for p in (cfg.get("keep_patterns") or [])
+                 if isinstance(p, str) and p.strip()]
+        if keeps:
+            self.content_keep_rx = re.compile(
+                "|".join(f"(?:{p})" for p in keeps), re.I)
         if not self.content_caps_enabled:
             return
         for rule in cfg.get("rules") or []:
@@ -184,6 +193,8 @@ class SecurityScorer:
     def _content_cap(self, title: str) -> tuple[str, float] | tuple[None, None]:
         """返回 (规则名, 封顶分)；未命中返回 (None, None)。"""
         if not title or not self.content_cap_rules:
+            return None, None
+        if self.content_keep_rx is not None and self.content_keep_rx.search(title):
             return None, None
         for name, cap, pattern, exclude in self.content_cap_rules:
             if not pattern.search(title):
