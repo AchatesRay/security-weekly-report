@@ -84,10 +84,17 @@ DEFAULT_CATEGORY_ORDER = [
     UNCLASSIFIED,
 ]
 
+# 报告页不展示的分类：⑦ 商业动态的主题权重只有 0.15，本就不占版面。
+# 分类仍保留在评分/后台与「待复核」里，只是不再出现在报告的筛选条；
+# 否则会形成一个永远空白的 tab（2026-11-16 用户确认移除）。
+HIDDEN_REPORT_CATEGORIES = {"⑦ 产业与商业动态"}
+
 
 def _category_order() -> list[str]:
     """返回分类顺序，并保证“未分类”始终存在（否则兜底分组会 KeyError）"""
     order = _load_category_order() or list(DEFAULT_CATEGORY_ORDER)
+    # 即使管理员在 settings.json 里把 ⑦ 加回来，也不在报告页展示
+    order = [c for c in order if c not in HIDDEN_REPORT_CATEGORIES]
     if UNCLASSIFIED not in order:
         order.append(UNCLASSIFIED)
     return order
@@ -315,6 +322,10 @@ def group_by_category(items: list[dict]) -> dict:
     groups = {cat: [] for cat in order}
     for item in items:
         cat = item.get("category", UNCLASSIFIED)
+        # 隐藏分类直接跳过，不能落到「未分类」——否则 ⑦ 的内容会
+        # 换个名字继续占版面，还多出一个“未分类” tab。
+        if cat in HIDDEN_REPORT_CATEGORIES:
+            continue
         if cat not in groups:
             cat = UNCLASSIFIED
         groups[cat].append(item)
@@ -817,6 +828,14 @@ def generate_report():
               f"窗口共 {roll_stats['total']} 条")
     else:
         window_items = json_today
+
+    # 隐藏分类（⑦ 商业动态）在排版前就剔除，避免它先占掉 120 条名额再被丢掉
+    hidden_count = sum(1 for x in window_items
+                       if x.get("category") in HIDDEN_REPORT_CATEGORIES)
+    if hidden_count:
+        print(f"[REPORT] 隐藏分类 ⑦ 产业与商业动态 {hidden_count} 条（仅保留在后台/待复核）")
+        window_items = [x for x in window_items
+                        if x.get("category") not in HIDDEN_REPORT_CATEGORIES]
 
     # 窗口级排版：相关性降序 → 单源/系列配额 → 总量上限
     accepted_items = layout_window(window_items, max_total=max_total,

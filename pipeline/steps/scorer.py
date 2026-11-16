@@ -563,23 +563,103 @@ class SecurityScorer:
                 return True
         return False
 
-    # ── 领域分类（从匹配关键词聚合） ──
+    # ── 领域分类（用分级加权分，而不是命中词个数） ──
 
-    def _classify(self, matched_all: dict) -> str:
-        """基于命中关键词的 categories 聚合出最佳分类"""
-        cat_scores = {}
-        for kw_text, info in matched_all.items():
-            for cat in info.get("categories", []):
-                # 强词加权 2×，中/弱词 1×
-                weight = 2 if kw_text.lower() in self.strong_index else 1
-                cat_scores[cat] = cat_scores.get(cat, 0) + weight
+    # ② 是"事件型"大类，通用攻击词最多；标题已明确指向其他主题时
+    # 不应该再被它抢走（2026-11-16 实测 57.5% 的条目落在 ②）。
+    _GENERIC_CATEGORY = "② 威胁情报与攻防对抗"
+    _TITLE_OVERRIDE_RATIO = 0.3
+    _BUSINESS_CATEGORY = "⑦ 产业与商业动态"
 
-        if not cat_scores:
+    def _classify(self, matched_all: dict, cat_details: dict | None = None) -> str:
+        """基于分类梯度得分确定主题分类。
+
+        2026-11-16 改：原先按"命中关键词个数"投票（强 2 / 中弱 1），
+        不看位置、不看证据强弱，导致正文里大量通用攻击词把 AI/漏洞/政策
+        稿件全部拉进 ②（实测 57.5% 的条目落在 ②，16 条平票靠分类名决胜）。
+
+        现在直接复用评分阶段的 cat_details：它按"强词锚点 + 梯度折扣"
+        计算每个分类的加权分，并已排除 standalone_score=false 的伞形词。
+        标题强词（位置系数达到标题档）另做两件事：
+          1. 同分时优先标题指向的分类；
+          2. 冠军是 ② 时，若标题明确指向其他分类且该分类得分不低于
+             ② 的 30%，改判该分类——标题在说"漏洞/政策/AI"、正文在说
+             "攻击"时，听标题的。
+        商业强词出现在标题时直接归 ⑦（融资/收购/财报/获评等），这类稿子
+        按 0.15 主题权重本就不占版面，只用于后台过滤与待复核。
+        """
+        # 1) 首选：评分阶段的分类加权分（已含梯度与伞形词过滤）
+        scores: dict[str, float] = {}
+        if cat_details:
+            for cat, detail in cat_details.items():
+                try:
+                    val = float((detail or {}).get("score", 0) or 0)
+                except (TypeError, ValueError):
+                    val = 0.0
+                if val > 0:
+                    scores[cat] = val
+
+        # 2) 兜底：关注源直采等没有 cat_details 的场景，保留旧的计数口径
+        if not scores:
+            for kw_text, info in matched_all.items():
+                for cat in info.get("categories", []):
+                    weight = 2 if kw_text.lower() in self.strong_index else 1
+                    scores[cat] = scores.get(cat, 0) + weight
+
+        if not scores:
             return "未分类"
 
-        # 并列时按分类名升序，保证结果不随词表顺序变化
-        ranked = sorted(cat_scores.items(), key=lambda x: (-x[1], x[0]))
-        return ranked[0][0]
+        top = max(scores.values())
+        tied = sorted(c for c, v in scores.items() if v == top)
+        title_cats = self._title_categories(matched_all)
+        title_strong_cats = self._title_categories(matched_all, strong_only=True)
+
+        # 商业动态：标题里出现商业强词（融资/收购/财报/获评…）直接归 ⑦
+        if self._BUSINESS_CATEGORY in title_strong_cats:
+            return self._BUSINESS_CATEGORY
+
+        if len(tied) > 1:
+            preferred = [c for c in tied if c in title_cats]
+            if len(preferred) == 1:
+                return preferred[0]
+
+        best = tied[0]
+
+        # 3) ② 降级：标题已明确指向他类时，不让通用事件词独占
+        if best == self._GENERIC_CATEGORY and title_cats:
+            alternatives = [
+                (cat, val) for cat, val in scores.items()
+                if cat != best and cat in title_cats
+                and val >= top * self._TITLE_OVERRIDE_RATIO
+            ]
+            if alternatives:
+                return max(alternatives, key=lambda x: (x[1], x[0]))[0]
+
+        return best
+
+    def _title_categories(self, matched_all: dict,
+                          strong_only: bool = False) -> set[str]:
+        """返回在标题中命中的关键词所属分类集合。
+
+        matched_all 里的 ``mult`` 是位置系数（标题 2 / 导语 1.5 / 正文 1 /
+        尾部 0.5），取到标题档即视为标题命中；同一关键词在标题与正文都出现
+        时取最高系数，因此不会漏。
+        """
+        try:
+            title_mult = float(self.position_mult.get("title", 2))
+        except (TypeError, ValueError):
+            title_mult = 2.0
+        cats: set[str] = set()
+        for kw_text, info in matched_all.items():
+            if strong_only and kw_text.lower() not in self.strong_index:
+                continue
+            try:
+                mult = float(info.get("mult", 0) or 0)
+            except (TypeError, ValueError):
+                mult = 0.0
+            if mult >= title_mult - 1e-9:
+                cats.update(info.get("categories", []))
+        return cats
 
     # ── 内容类型推断 ──
 
@@ -925,7 +1005,8 @@ class SecurityScorer:
         all_matched.update(medium_matched)
         all_matched.update(weak_matched)
 
-        category = self._classify(all_matched)
+        # 分类复用评分阶段的 cat_details（按梯度加权），不再数命中词个数
+        category = self._classify(all_matched, cat_details)
         content_type = self._infer_content_type(all_matched, all_text)
 
         # 读者画像：主题/深度/权威/商业噪声 → 最终相关性分
@@ -974,6 +1055,8 @@ class SecurityScorer:
                 "medium": sorted(medium_matched.keys()),
                 "weak": sorted(weak_matched.keys()),
             },
+            # 分类加权分明细（分类器输入，便于回归与排查）
+            "cat_details": cat_details,
             "cat_details": cat_details,
             "reason": "，".join(reason_parts),
         }

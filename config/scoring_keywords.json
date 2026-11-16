@@ -991,8 +991,7 @@
       {
         "text": "信息泄露",
         "categories": [
-          "② 威胁情报与攻防对抗",
-          "⑥ 数据安全与隐私保护"
+          "② 威胁情报与攻防对抗"
         ],
         "note": "仅宏观趋势类内容计分"
       },
@@ -1453,8 +1452,7 @@
       {
         "text": "拖库",
         "categories": [
-          "② 威胁情报与攻防对抗",
-          "⑥ 数据安全与隐私保护"
+          "② 威胁情报与攻防对抗"
         ],
         "note": "仅宏观趋势类内容计分"
       },
@@ -1479,8 +1477,7 @@
       {
         "text": "撞库",
         "categories": [
-          "② 威胁情报与攻防对抗",
-          "⑥ 数据安全与隐私保护"
+          "② 威胁情报与攻防对抗"
         ],
         "note": "仅宏观趋势类内容计分"
       },
@@ -1598,8 +1595,7 @@
       {
         "text": "数据泄露",
         "categories": [
-          "② 威胁情报与攻防对抗",
-          "⑥ 数据安全与隐私保护"
+          "② 威胁情报与攻防对抗"
         ],
         "note": "仅宏观趋势类内容计分"
       },
@@ -2413,8 +2409,7 @@
       {
         "text": "供应链投毒",
         "categories": [
-          "③ 漏洞态势与供应链安全",
-          "⑥ 数据安全与隐私保护"
+          "③ 漏洞态势与供应链安全"
         ]
       },
       {
@@ -2788,6 +2783,160 @@
         "categories": [
           "① AI/LLM 安全"
         ]
+      },
+      {
+        "text": "融资",
+        "categories": [
+          "⑦ 产业与商业动态"
+        ],
+        "type": "core"
+      },
+      {
+        "text": "收购",
+        "categories": [
+          "⑦ 产业与商业动态"
+        ],
+        "type": "core"
+      },
+      {
+        "text": "上市",
+        "categories": [
+          "⑦ 产业与商业动态"
+        ],
+        "type": "core"
+      },
+      {
+        "text": "并购",
+        "categories": [
+          "⑦ 产业与商业动态"
+        ],
+        "type": "core"
+      },
+      {
+        "text": "财报",
+        "categories": [
+          "⑦ 产业与商业动态"
+        ],
+        "type": "core"
+      },
+      {
+        "text": "营收",
+        "categories": [
+          "⑦ 产业与商业动态"
+        ],
+        "type": "core"
+      },
+      {
+        "text": "获评",
+        "categories": [
+          "⑦ 产业与商业动态"
+        ],
+        "type": "core"
+      },
+      {
+        "text": "入选",
+        "categories": [
+          "⑦ 产业与商业动态"
+        ],
+        "type": "core"
+      },
+      {
+        "text": "签约",
+        "categories": [
+          "⑦ 产业与商业动态"
+        ],
+        "type": "core"
+      },
+      {
+        "text": "榜单",
+        "categories": [
+          "⑦ 产业与商业动态"
+        ],
+        "type": "core"
+      },
+      {
+        "text": "工信厅",
+        "categories": [
+          "④ 政策法规与标准框架"
+        ],
+        "type": "core"
+      },
+      {
+        "text": "征求意见稿",
+        "categories": [
+          "④ 政策法规与标准框架"
+        ],
+        "type": "core"
+      },
+      {
+        "text": "实施细则",
+        "categories": [
+          "④ 政策法规与标准框架"
+        ],
+        "type": "core"
+      },
+      {
+        "text": "管理办法",
+        "categories": [
+          "④ 政策法规与标准框架"
+        ],
+        "type": "core"
+      },
+      {
+        "text": "政策解读",
+        "categories": [
+          "④ 政策法规与标准框架"
+        ],
+        "type": "core"
+      },
+      {
+        "text": "Cursor",
+        "categories": [
+          "① AI/LLM 安全"
+        ],
+        "type": "core"
+      },
+      {
+        "text": "Claude Code",
+        "categories": [
+          "① AI/LLM 安全"
+        ],
+        "type": "core"
+      },
+      {
+        "text": "AI编程",
+        "categories": [
+          "① AI/LLM 安全"
+        ],
+        "type": "core"
+      },
+      {
+        "text": "代码助手",
+        "categories": [
+          "① AI/LLM 安全"
+        ],
+        "type": "core"
+      },
+      {
+        "text": "智能体平台",
+        "categories": [
+          "① AI/LLM 安全"
+        ],
+        "type": "core"
+      },
+      {
+        "text": "GitHub Copilot",
+        "categories": [
+          "① AI/LLM 安全"
+        ],
+        "type": "core"
+      },
+      {
+        "text": "AI应用",
+        "categories": [
+          "① AI/LLM 安全"
+        ],
+        "type": "core"
       }
     ]
   },
@@ -3087,16 +3236,6 @@
         ]
       },
       {
-        "text": "上市",
-        "type": "normal",
-        "categories": [
-          "⑦ 产业与商业动态"
-        ],
-        "content_types": [
-          "行业分析"
-        ]
-      },
-      {
         "text": "产品发布",
         "type": "normal",
         "categories": [
@@ -3277,16 +3416,6 @@
         ]
       },
       {
-        "text": "收购",
-        "type": "normal",
-        "categories": [
-          "⑦ 产业与商业动态"
-        ],
-        "content_types": [
-          "行业分析"
-        ]
-      },
-      {
         "text": "攻防",
         "type": "core",
         "categories": [
@@ -3397,16 +3526,6 @@
         ],
         "content_types": [
           "研究报告/白皮书"
-        ]
-      },
-      {
-        "text": "融资",
-        "type": "normal",
-        "categories": [
-          "⑦ 产业与商业动态"
-        ],
-        "content_types": [
-          "行业分析"
         ]
       },
       {
@@ -3861,6 +3980,27 @@
         "categories": [
           "⑤ 产业动态与技术趋势"
         ]
+      },
+      {
+        "text": "安全更新",
+        "categories": [
+          "③ 漏洞态势与供应链安全"
+        ],
+        "type": "normal"
+      },
+      {
+        "text": "安全公告",
+        "categories": [
+          "③ 漏洞态势与供应链安全"
+        ],
+        "type": "normal"
+      },
+      {
+        "text": "版本更新",
+        "categories": [
+          "③ 漏洞态势与供应链安全"
+        ],
+        "type": "normal"
       }
     ]
   },
@@ -4870,20 +5010,20 @@
       "推出",
       "上线"
     ],
-      "corporate_comms": [
-        "Celebrating",
-        "Career Week",
-        "All aboard",
-        "headed to our next stop",
-        "Join us",
-        "winners",
-        "Meet the",
-        "Farewell",
-        "anniversary",
-        "Two Years of",
-        "Share your feedback"
-      ],
-      "series_patterns": [
+    "corporate_comms": [
+      "Celebrating",
+      "Career Week",
+      "All aboard",
+      "headed to our next stop",
+      "Join us",
+      "winners",
+      "Meet the",
+      "Farewell",
+      "anniversary",
+      "Two Years of",
+      "Share your feedback"
+    ],
+    "series_patterns": [
       "Threat Intelligence Report",
       "Weekly",
       "Roundup",
@@ -4894,24 +5034,24 @@
       "Q3",
       "Q4",
       "IR trends",
-        "Patch Tuesday",
-        "Part 1",
-        "Part 2",
-        "Part 3",
-        "Part I",
-        "Part II",
-        "上篇",
-        "下篇",
-        "周报",
+      "Patch Tuesday",
+      "Part 1",
+      "Part 2",
+      "Part 3",
+      "Part I",
+      "Part II",
+      "上篇",
+      "下篇",
+      "周报",
       "月度",
       "季度",
       "盘点",
       "汇总"
     ],
-      "weights": {
-        "award_market": 45,
-        "funding_ma": 40,
-        "corporate_comms": 35,
+    "weights": {
+      "award_market": 45,
+      "funding_ma": 40,
+      "corporate_comms": 35,
       "event_promo": 30,
       "product_launch": 30,
       "series": 25,

@@ -232,7 +232,8 @@ def run_stage2():
         for key in ("keyword_score", "relevance_score", "topic_fit", "depth_score",
                     "commercial_score", "authority_tier", "authority_multiplier",
                     "selection_reason", "score_breakdown",
-                    "depth_hits", "commercial_hits", "series_hit"):
+                    "depth_hits", "commercial_hits", "series_hit",
+                    "cat_details"):
             if key in result:
                 item[key] = result[key]
 
