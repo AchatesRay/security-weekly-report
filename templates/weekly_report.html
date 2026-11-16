@@ -337,7 +337,7 @@ svg{display:block}
 .anno-panel{display:none;gap:7px;flex-wrap:wrap;margin-top:12px}
 .anno-panel.open{display:flex}
 .anno-panel .tool-btn{height:27px;font-size:10px;padding:0 11px}
-/* 正文末尾唯一的「获取原文」入口：跳原站后由浏览器/系统返回键回到本篇 */
+/* 正文末尾唯一的「阅读原文」入口：新标签页打开原站全文，本篇阅读位置不受影响 */
 .reader-source{margin-top:32px;padding-top:20px;border-top:1px solid var(--line)}
 .reader-original{
   display:inline-flex;align-items:center;gap:9px;
@@ -1175,10 +1175,10 @@ BRIEF.items = _allItems;
       + '<p>' + esc(ledeText) + '</p></div>'
       + '<div class="reader-body">' + body + '</div>'
       + '<div class="reader-source">'
-      + '<a class="reader-original" data-orig="1" href="' + esc(item.url || '#') + '" rel="noreferrer">获取原文'
+      + '<a class="reader-original" href="' + esc(item.url || '#') + '" target="_blank" rel="noopener noreferrer">阅读原文'
       + '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14M13 6l6 6-6 6"/></svg>'
       + '</a>'
-      + '<p class="reader-source-note">在原站阅读全文；用浏览器或系统返回键可回到本篇，阅读位置保留。</p>'
+      + '<p class="reader-source-note">在新标签页打开原站阅读全文，本篇阅读位置保留。</p>'
       + '</div>'
       + '<div class="reader-end">'
       + '<div class="reader-tags">' + tags + '</div>'
@@ -1198,8 +1198,6 @@ BRIEF.items = _allItems;
       im.addEventListener('error', function(){ this.style.display = 'none'; });
     });
     $$('a', root).forEach(function(a){
-      // 「获取原文」需同标签跳转（否则返回时回不到本篇），不能被强制新开
-      if (a.hasAttribute('data-orig')) { a.removeAttribute('target'); a.setAttribute('rel', 'noreferrer'); return; }
       a.target = '_blank';
       a.rel = 'noopener noreferrer';
     });
@@ -1401,47 +1399,6 @@ BRIEF.items = _allItems;
     requestAnimationFrame(attempt);
   }
 
-  /* ── 「获取原文」：同标签跳原站，返回后回到本篇 ───── */
-  var RETURN_KEY = 'sec_article_return';
-  function saveArticleReturn(){
-    if (!state.current) return;
-    var el = isDesktop() ? $('#detailScroll') : $('#readerScroll');
-    try {
-      sessionStorage.setItem(RETURN_KEY, JSON.stringify({
-        w: _currentWeek, id: state.current.id, top: el ? Math.round(el.scrollTop) : 0, at: Date.now()
-      }));
-    } catch(e) {}
-  }
-  function peekArticleReturn(){
-    try {
-      var raw = sessionStorage.getItem(RETURN_KEY);
-      if (!raw) return null;
-      var d = JSON.parse(raw);
-      if (!d || !d.id || d.w !== _currentWeek) return null;
-      if (!d.at || Math.abs(Date.now() - d.at) > 6 * 3600 * 1000) return null;
-      return d;
-    } catch(e) { return null; }
-  }
-  function clearArticleReturn(){
-    try { sessionStorage.removeItem(RETURN_KEY); } catch(e) {}
-  }
-  function restoreArticleReturn(){
-    var back = peekArticleReturn();
-    if (!back) return false;
-    var item = byId[back.id] || _favById[back.id];
-    if (!item) return false;        // 收藏列表还没拉回来时，等下一轮再试
-    clearArticleReturn();
-    state.pendingScroll = back.top || 0;
-    state.pendingScrollId = item.id;
-    if (isDesktop()) selectItem(item.id, { scroll:false });
-    else {
-      // 不压历史：把当前条目的 state 置空，阅读层里按「返回」才是关闭阅读层而不是离开本页
-      showReader(item, {});
-      try { history.replaceState(null, '', '#a=' + encodeURIComponent(item.id)); } catch(e) {}
-    }
-    return true;
-  }
-
   function pushReaderState(id){
     try { history.pushState({ reader:id }, '', '#a=' + encodeURIComponent(id)); }
     catch(e) { setHash(id); }
@@ -1490,10 +1447,6 @@ BRIEF.items = _allItems;
       }, 350);
     } else closeReader();
   }
-  window.addEventListener('pageshow', function(e){
-    // bfcache 回来的页面阅读态还在，不需要重建；清掉存档避免下次误恢复
-    if (e.persisted) clearArticleReturn();
-  });
   window.addEventListener('popstate', function(e){
     if (document.body.classList.contains('reader-open')) { closeReader(true); return; }
     var st = e.state;
@@ -1742,15 +1695,11 @@ BRIEF.items = _allItems;
   /* ── 事件 ─────────────────────────────────────────── */
   document.addEventListener('click', function(e){
     var t = e.target;
-    var orig = t.closest ? t.closest('a[data-orig]') : null;
-    if (orig) {
-      // 同标签跳转，浏览器/系统返回键才能回到本篇；⌘/Ctrl/Shift 点击仍走浏览器默认（新标签）
-      if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
-      var origHref = orig.getAttribute('href');
+    var orig = t.closest ? t.closest('a.reader-original') : null;
+    if (orig && (!orig.getAttribute('href') || orig.getAttribute('href') === '#')) {
+      // 没有原文链接时留在本篇，不打开空白新标签
       e.preventDefault();
-      if (!origHref || origHref === '#') { toast('该条目没有可用的原文链接'); return; }
-      saveArticleReturn();
-      location.href = origHref;
+      toast('该条目没有可用的原文链接');
       return;
     }
     var annoEntry = t.closest ? t.closest('.js-anno-btn') : null;
@@ -1961,25 +1910,19 @@ BRIEF.items = _allItems;
   renderFilters();
   renderIndex();
   updateFavUI();
-  var _favReady = loadFavoriteState() || Promise.resolve();
-  // 返回恢复：收藏条目要等收藏列表到位才能按 id 找到
-  _favReady.then(function(){ if (peekArticleReturn()) restoreArticleReturn(); });
+  loadFavoriteState();
   loadAnnotations();
   (function initSelection(){
-    // 1) 从原站返回：按存下的 id + 滚动位置直接回到本篇（收藏未拉完时等下一轮）
-    var back = peekArticleReturn();
-    if (back && restoreArticleReturn()) return;
-    // 2) 普通打开：有 #a= 就定位到该篇（移动端也重开阅读层），否则桌面选头条
+    // 有 #a= 就定位到该篇（移动端也重开阅读层），否则桌面选头条
     var m = /[#&]a=([^&]+)/.exec(location.hash);
     var id = '';
     if (m) { try { id = decodeURIComponent(m[1]); } catch(e) {} }
     var item = id ? (byId[id] || _favById[id]) : null;
     if (isDesktop()) {
-      if (item) { selectItem(item.id, { scroll:true }); if (back) clearArticleReturn(); return; }
+      if (item) { selectItem(item.id, { scroll:true }); return; }
       selectFirst();
     } else if (item) {
       showReader(item, { push:true });
-      if (back) clearArticleReturn();
     }
   })();
 })();
