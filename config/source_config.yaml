@@ -10,13 +10,15 @@ sources:
   url: https://360.net/research/analysis/
   type: scraper
   language: zh
-  enabled: true
-  # 抓取选择器来自服务器上正在生效的配置（本地仓库此前缺失，会导致该信源
-  # 一条都抓不到；上周它贡献了 87 条，是量最大的信源）
+  # 2026-11-16 停用：该页是 2020–2025 年的历史文章存档（最新一篇 2025-02），
+  # 且没有日期字段，抓回的 8 条旧文一直占着版面、也占满单源配额，
+  # 把当天真正的新稿挤掉。换到可用入口并补上 date_selector 后再启用。
+  enabled: false
   scraper_config:
     article_selector: "li[id^=article]"
     title_selector: "h3.post__title a"
     summary_selector: "p.post__digest"
+    date_selector: "time, .post__date, .date"
     link_base: "https://360.net/"
 - name: AWS Security Blog
   group: 安全厂商
@@ -78,7 +80,8 @@ sources:
   url: https://www.bleepingcomputer.com/feed/
   type: rss
   language: en
-  enabled: true
+  # 2026-11-16 停用：Cloudflare 反爬，浏览器 UA 也返回 403。
+  enabled: false
 - name: CERT-FR (ANSSI)
   group: 政府与CERT
   url: https://www.cert.ssi.gouv.fr/feed/
@@ -108,7 +111,8 @@ sources:
   url: https://www.cisa.gov/cybersecurity-advisories/alerts.xml
   type: rss
   language: en
-  enabled: true
+  # 2026-11-16 停用：CISA 已对订阅地址做反爬，浏览器 UA 也返回 403。
+  enabled: false
 - name: CSO Online
   group: 安全媒体
   url: https://www.csoonline.com/feed
@@ -185,7 +189,8 @@ sources:
   url: https://deepseek.com/feed.xml
   type: rss
   language: zh
-  enabled: true
+  # 2026-11-16 停用：feed.xml 404，站点已无 RSS。
+  enabled: false
 - name: ESET WeLiveSecurity
   group: 安全厂商
   url: https://www.welivesecurity.com/feed/
@@ -372,13 +377,15 @@ sources:
   url: https://nvd.nist.gov/vuln/search/results?form_type=RSS&results_type=RSS&query=
   type: rss
   language: en
-  enabled: true
+  # 2026-11-16 停用：该 RSS 地址已失效（301 跳回普通搜索页，拿不到 XML）。
+  enabled: false
 - name: OWASP Blog
   group: 开发者社区
   url: https://owasp.org/feed.xml
   type: rss
   language: en
-  enabled: true
+  # 2026-11-16 停用：/feed.xml、/feed/、/blog/feed.xml 均 404，暂无可用订阅源。
+  enabled: false
 - name: OWASP LLM Top 10
   group: 开发者社区
   url: https://genai.owasp.org/feed/
@@ -408,7 +415,8 @@ sources:
   url: https://rss.packetstormsecurity.com/
   type: rss
   language: en
-  enabled: true
+  # 2026-11-16 停用：rss.packetstormsecurity.com 无法连接（主站可达但无订阅输出）。
+  enabled: false
 - name: Palo Alto Networks Blog
   group: 安全厂商
   url: https://www.paloaltonetworks.com/blog/feed/
@@ -734,7 +742,8 @@ sources:
   url: https://medium.com/feed/mitre-attack
   type: rss
   language: en
-  enabled: true
+  # 2026-11-16 停用：medium.com 在服务器网络环境不可达（多次超时）。
+  enabled: false
 - name: GitHub Security Trending
   group: 开发者社区
   url: https://api.github.com/search/repositories?q=security+topic:security&sort=stars&order=desc&per_page=30
@@ -913,6 +922,10 @@ sources:
     article_selector: "div.w-dyn-item"
     title_selector: "h3[fs-list-field='title']"
     link_selector: "a[href^='/blog/']"
+    # 2026-11-16 新增：列表页有 p[fs-list-field="date"]（Oct 26, 2026）。
+    # 不取日期时整站历史文章（含 2024 年的 o1 / Claude 3.5 评估）都会被当成
+    # 新稿进报告，且无法按发布日期过期。
+    date_selector: "p[fs-list-field='date']"
     link_base: "https://www.aisi.gov.uk"
 
 - name: Pliny L1B3RT4S (GitHub Release)
@@ -983,7 +996,10 @@ sources:
     article_selector: "article.group"
     title_selector: "h2 a, h3"
     summary_selector: "p.font-body-reading, p.text-slate-500"
-    date_selector: "span.text-slate-400"
+    # 2026-11-16 修正：列表页两种卡片结构并存（类在父 div / 直接在 span 上），
+    # 原配置只匹配 span.text-slate-400，取不到“类在父 div”那种卡片的日期；
+    # 无日期的 8 月旧文因此被当成当天新稿排到首页。
+    date_selector: "div.text-slate-400 span, span.text-slate-400"
     link_selector: "a[href^='/zh/']"
     link_base: "https://matrix.tencent.com"
 
@@ -1009,7 +1025,8 @@ sources:
   url: https://googleprojectzero.blogspot.com/feeds/posts/default
   type: rss
   language: en
-  enabled: true
+  # 2026-11-16 停用：blogspot.com 在服务器网络环境不可达（多次超时）。
+  enabled: false
   note: blogspot.com 在此环境无法连接，暂不可用
 
 # ── 国内信源 ──
