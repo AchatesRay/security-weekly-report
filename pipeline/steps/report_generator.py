@@ -46,6 +46,10 @@ UNCLASSIFIED = "未分类"
 DEFAULT_WINDOW_DAYS = 14
 DEFAULT_WINDOW_MAX_PER_SOURCE = 8
 DEFAULT_MAX_TOTAL_ITEMS = 120
+# 新鲜度保底（2026-11-16 新增）：最近 fresh_hours 小时内发布/入库的条目
+# 至少保留 fresh_quota 条，避免新的低分条目被窗口里的高分旧条目长期挤出。
+DEFAULT_FRESH_QUOTA = 24
+DEFAULT_FRESH_HOURS = 48
 
 # 信源组别 → 告警严重级别
 SOURCE_ALERT_SEVERITY = {
@@ -165,6 +169,101 @@ def _apply_diversity(items: list[dict], max_per_source: int = 3,
     return out
 
 
+def _parse_day(value) -> datetime | None:
+    """只取日期部分解析；格式不认识时返回 None（不抛异常）。"""
+    try:
+        return datetime.strptime(str(value or "")[:10], "%Y-%m-%d")
+    except ValueError:
+        return None
+
+
+def _is_fresh(item: dict, cutoff: datetime) -> bool:
+    """条目是否落在新鲜窗口内：优先发布日期，缺失时退回首次入库日期。
+
+    与前端展示口径一致（build_json_items 的 date 字段同源）。
+    """
+    day = (_parse_day(item.get("published_date"))
+           or _parse_day(item.get("first_seen")))
+    # 日期精度只到“天”：按日期比，避免“今天 08:00 入库、日期 11-14 00:00”
+    # 这类条目被时间戳边界错误排除。
+    return day is not None and day.date() >= cutoff.date()
+
+
+def _fresh_options() -> dict:
+    """从 settings.json 的 report.rolling 读取新鲜度保底参数。"""
+    rolling = (_load_report_config().get("rolling", {}) or {})
+    try:
+        quota = max(0, int(rolling.get("fresh_quota", DEFAULT_FRESH_QUOTA)))
+    except (TypeError, ValueError):
+        quota = DEFAULT_FRESH_QUOTA
+    try:
+        hours = max(1, int(rolling.get("fresh_hours", DEFAULT_FRESH_HOURS)))
+    except (TypeError, ValueError):
+        hours = DEFAULT_FRESH_HOURS
+    first = rolling.get("fresh_first", True)
+    return {"fresh_quota": quota, "fresh_hours": hours,
+            "fresh_first": bool(first)}
+
+
+def _pick_with_quotas(items: list[dict], max_total: int = 120,
+                      max_per_source: int = 8,
+                      max_series_per_source: int = 1,
+                      fresh_quota: int = 0,
+                      fresh_hours: int = DEFAULT_FRESH_HOURS,
+                      fresh_first: bool = True,
+                      now: datetime | None = None) -> list[dict]:
+    """相关性降序 + 单源/系列配额 + 新鲜度保底 → 最终上屏列表。
+
+    新鲜度保底（2026-11-16）：滚动窗口按分数排 120 条时，新条目（分数通常
+    80~110）几乎永远挤不过窗口里累积的高分旧条目，实测量产环境中连续多天
+    版面不变。这里先从最近 ``fresh_hours`` 小时的条目里按分数取 ``fresh_quota``
+    条（同样受单源/系列配额约束），再按分数补齐其余名额。
+
+    ``fresh_first=True`` 时最终顺序是「新鲜条目在前（按分数）+ 其余按分数」，
+    让读者打开页面就能看到最近两天的内容；置 False 则整表按分数排。
+    """
+    ranked = sorted(items, key=_rank_key, reverse=True)
+    counts: Counter = Counter()
+    series_counts: Counter = Counter()
+
+    def take(item: dict) -> bool:
+        src = item.get("source_name") or ""
+        if counts[src] >= max_per_source:
+            return False
+        if item.get("series_hit"):
+            if series_counts[src] >= max_series_per_source:
+                return False
+        counts[src] += 1
+        if item.get("series_hit"):
+            series_counts[src] += 1
+        return True
+
+    fresh: list[dict] = []
+    if fresh_quota > 0:
+        cutoff = (now or datetime.now()) - timedelta(hours=max(1, int(fresh_hours)))
+        for item in ranked:
+            if len(fresh) >= fresh_quota:
+                break
+            if not _is_fresh(item, cutoff):
+                continue
+            if take(item):
+                fresh.append(item)
+
+    chosen = {id(x) for x in fresh}
+    rest: list[dict] = []
+    for item in ranked:
+        if len(fresh) + len(rest) >= max_total:
+            break
+        if id(item) in chosen:
+            continue
+        if take(item):
+            rest.append(item)
+
+    ordered = fresh + rest if fresh_first else sorted(
+        fresh + rest, key=_rank_key, reverse=True)
+    return ordered[:max(1, int(max_total))]
+
+
 def select_display_items(items: list[dict]) -> tuple[list[dict], list[dict]]:
     """按报告展示规则挑条目，返回 (收录条目, 待复核条目)。
 
@@ -180,8 +279,9 @@ def select_display_items(items: list[dict]) -> tuple[list[dict], list[dict]]:
                     or DEFAULT_MAX_TOTAL_ITEMS)
 
     accepted_all = [i for i in items if i.get("filter_decision") != "review"]
-    accepted_all = _apply_diversity(accepted_all, max_per_source=max_per_source)
-    accepted_items = sorted(accepted_all, key=_rank_key, reverse=True)[:max_total]
+    accepted_items = _pick_with_quotas(
+        accepted_all, max_total=max_total, max_per_source=max_per_source,
+        max_series_per_source=1, **_fresh_options())
     # 关注源直采条目排在待复核最前面：它们分数常为 0，
     # 按相关度排序会被几十条普通待复核条目淹没。
     review_items = sorted(
@@ -193,16 +293,20 @@ def select_display_items(items: list[dict]) -> tuple[list[dict], list[dict]]:
 
 def layout_window(items: list[dict], max_total: int = 120,
                   max_per_source: int = 8,
-                  max_series_per_source: int = 1) -> list[dict]:
-    """滚动窗口排版：相关性降序 → 单源/系列配额 → 总量上限。
+                  max_series_per_source: int = 1,
+                  fresh_quota: int = 0,
+                  fresh_hours: int = DEFAULT_FRESH_HOURS,
+                  fresh_first: bool = True) -> list[dict]:
+    """滚动窗口排版：相关性降序 → 单源/系列配额 → 新鲜度保底 → 总量上限。
 
-    配额语义直接复用 _apply_diversity()，与每日 select_display_items()
+    配额与保底逻辑直接复用 _pick_with_quotas()，与每日 select_display_items()
     保持一致；差别只在口径是“整个窗口”而不是“当天”。
     """
-    ranked = sorted(items, key=_rank_key, reverse=True)
-    diverse = _apply_diversity(ranked, max_per_source=max_per_source,
-                               max_series_per_source=max_series_per_source)
-    return diverse[:max(1, int(max_total))]
+    return _pick_with_quotas(
+        items, max_total=max_total, max_per_source=max_per_source,
+        max_series_per_source=max_series_per_source,
+        fresh_quota=fresh_quota, fresh_hours=fresh_hours,
+        fresh_first=fresh_first)
 
 
 def group_by_category(items: list[dict]) -> dict:
@@ -716,7 +820,8 @@ def generate_report():
 
     # 窗口级排版：相关性降序 → 单源/系列配额 → 总量上限
     accepted_items = layout_window(window_items, max_total=max_total,
-                                   max_per_source=window_max_per_source)
+                                   max_per_source=window_max_per_source,
+                                   **_fresh_options())
 
     json_items = accepted_items + json_review
 

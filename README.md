@@ -530,7 +530,10 @@ python scripts/scoring_golden_test.py --update   # 仅在人工确认后重写�
     "rolling": {
       "enabled": true,                // 日更滚动累加总开关
       "window_days": 14,              // 滚动窗口天数（首页只展示 first_seen 在窗口内的条目）
-      "max_per_source": 8             // 窗口内单信源最多展示条数
+      "max_per_source": 8,            // 窗口内单信源最多展示条数
+      "fresh_quota": 24,              // 新鲜度保底：最近 fresh_hours 内至少保留多少条
+      "fresh_hours": 48,              // 新鲜条目时间窗（小时）
+      "fresh_first": true             // 新鲜条目是否排在列表最前面
     }
   },
   "reader_profile": {
@@ -573,6 +576,11 @@ python scripts/scoring_golden_test.py --update   # 仅在人工确认后重写�
 | `enabled` | 滚动累加总开关；关闭后回退为“只用本轮收录条目” | `true` |
 | `window_days` | 滚动窗口天数，条目按 `first_seen`（首次出现时间）入选 | `14` |
 | `max_per_source` | 窗口内单信源最多展示条数，避免高产信源霸榜 | `8` |
+| `fresh_quota` | 新鲜度保底：先从最近 `fresh_hours` 内发布/入库的条目里按分数留出这么多条（同样受单源配额约束），剩余名额再按分数补齐；设 0 关闭 | `24` |
+| `fresh_hours` | 新鲜条目时间窗（小时）；日期精度到天，按“发布日期优先、缺失时用 first_seen”判断 | `48` |
+| `fresh_first` | 是否把新鲜条目排到列表最前面（同组内仍按分数降序） | `true` |
+
+> **为什么需要新鲜度保底（2026-11-16）**：滚动窗口按分数排 120 条后，新条目（分数通常 80–110）几乎永远挤不过窗口里累积的高分旧条目。实测生产环境 2026-11-15、11-16 两天新增的 14 条收录条目**一条都没能上屏**，页面连续多天停在 11-12 附近的旧内容。保底机制保证每天至少能看到最近两天的稿件。
 
 滚动库落盘在 `data/state/rolling_items.json`（不在开跑清理范围内）：
 

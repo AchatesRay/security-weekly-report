@@ -46,7 +46,10 @@
     "rolling": {
       "enabled": true,
       "window_days": 14,
-      "max_per_source": 8
+      "max_per_source": 8,
+      "fresh_quota": 24,
+      "fresh_hours": 48,
+      "fresh_first": true
     }
   },
   "quality": {

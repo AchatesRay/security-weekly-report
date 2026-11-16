@@ -298,7 +298,8 @@ def _sanitize_rolling(rolling: dict) -> dict:
         raise ConfigValidationError("report.rolling 必须是对象")
     clean: dict = {}
     for rkey, rtype in (("enabled", bool), ("window_days", int),
-                        ("max_per_source", int)):
+                        ("max_per_source", int), ("fresh_quota", int),
+                        ("fresh_hours", int), ("fresh_first", bool)):
         if rkey not in rolling:
             continue
         rval = rolling[rkey]
@@ -309,7 +310,9 @@ def _sanitize_rolling(rolling: dict) -> dict:
             raise ConfigValidationError(f"report.rolling.{rkey} 类型不正确")
         clean[rkey] = rval
     for rkey, lo, hi in (("window_days", 1, 90),
-                         ("max_per_source", 1, 50)):
+                         ("max_per_source", 1, 50),
+                         ("fresh_quota", 0, 120),
+                         ("fresh_hours", 1, 336)):
         rval = clean.get(rkey)
         if rval is not None and not (lo <= rval <= hi):
             raise ConfigValidationError(

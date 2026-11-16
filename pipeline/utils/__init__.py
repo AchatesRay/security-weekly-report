@@ -178,6 +178,22 @@ def parse_datetime_utc(value) -> datetime | None:
             except (TypeError, ValueError):
                 dt = None
         if dt is None:
+            # 回退中文日期（国内站点常见：2026年10月12日）
+            for fmt in ("%Y年%m月%d日", "%Y年%m月%d号"):
+                try:
+                    dt = datetime.strptime(s, fmt)
+                    break
+                except ValueError:
+                    continue
+        if dt is None:
+            # 回退英文月份日期（爬虫列表页常见：Oct 26, 2026）
+            for fmt in ("%b %d, %Y", "%B %d, %Y"):
+                try:
+                    dt = datetime.strptime(s, fmt)
+                    break
+                except ValueError:
+                    continue
+        if dt is None:
             # 回退纯日期 2026-06-22
             try:
                 dt = datetime.strptime(s[:10], "%Y-%m-%d")
