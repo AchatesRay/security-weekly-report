@@ -496,8 +496,12 @@ BRIEF_PREFIX_ORDER = {c[0]: i for i, c in enumerate(BRIEF_CATEGORIES)}
 BRIEF_CAT_BY_PREFIX = {c[0]: c for c in BRIEF_CATEGORIES}
 
 
-def build_brief_items(items: list[dict], cat_index: dict[str, int]) -> list[dict]:
+def build_brief_items(items: list[dict], cat_index: dict[str, int],
+                      edition: str = "") -> list[dict]:
     """把报告 JSON 映射成新版模板的紧凑字段（同时保留原始字段）。
+
+    `edition` 是报告日（`%Y-%m-%d`），仅用于派生展示字段 `is_new`
+    （`first_seen` 是否等于报告日）；该字段不写回滚动库。
 
     新旧字段并存是有意为之：前端展示用 `id/ai/source/...`，收藏与标注
     接口仍按服务端原有的 `item_id/source_name/published_date/...` 提交。
@@ -537,6 +541,7 @@ def build_brief_items(items: list[dict], cat_index: dict[str, int]) -> list[dict
             "ft": item.get("fulltext_fetched", True),
             "dup": item.get("duplicate_count", 0),
             "dec": item.get("filter_decision") or "accepted",
+            "is_new": bool(edition and (item.get("first_seen") or "")[:10] == edition),
         })
         result.append(x)
     return result
@@ -894,7 +899,7 @@ def generate_report():
         translation_warning=translation_warning,
         cat_names=cat_names,
         cat_counts=cat_counts,
-        brief_items=build_brief_items(json_items, cat_index),
+        brief_items=build_brief_items(json_items, cat_index, edition),
         brief_meta=build_brief_meta(
             json_items, groups, edition, total_count, review_count,
             window_days, now.strftime("%Y-%m-%d %H:%M")),

@@ -225,6 +225,12 @@ svg{display:block}
   color:var(--accent);border:1px solid rgba(var(--accent-rgb),.28);border-radius:3px;
   padding:0 4px;font-size:8.5px;letter-spacing:.04em;line-height:1.5;flex:0 0 auto;
 }
+.badge-new{
+  color:var(--accent);background:rgba(var(--accent-rgb),.08);
+  border:1px solid rgba(var(--accent-rgb),.32);border-radius:3px;
+  padding:0 4px;font-size:8px;font-weight:600;letter-spacing:.06em;
+  line-height:1.5;flex:0 0 auto;
+}
 .row-date{font-size:9px;color:var(--faint);text-align:right;padding-top:3px;font-variant-numeric:tabular-nums;letter-spacing:.02em}
 .row-summary{display:none}
 .rows-plain .row:first-child{border-top:1px solid var(--line)}
@@ -449,7 +455,7 @@ html.reader-open,body.reader-open{overflow:hidden}
   .group-head{position:static;padding:20px 20px 8px;background:none;backdrop-filter:none;-webkit-backdrop-filter:none;border-bottom:1px solid var(--line)}
   .group-title{font-size:16px}
   .group-num{width:18px;font-size:9px}
-  .row{grid-template-columns:22px minmax(0,1fr);gap:9px;padding:13px 20px}
+  .row{grid-template-columns:22px minmax(0,1fr) auto;gap:9px;padding:13px 20px}
   .row-num{font-size:9px;padding-top:3px}
   .row-title wbr{display:inline}
   .row-title{
@@ -457,7 +463,7 @@ html.reader-open,body.reader-open{overflow:hidden}
     white-space:normal;text-overflow:clip;font-size:15px;line-height:1.45;text-wrap:pretty;word-break:keep-all;overflow-wrap:break-word;
   }
   .row-meta{font-size:9.5px;margin-top:5px}
-  .row-date{display:none}
+  .row-date{display:block;font-size:10px;padding-top:4px;text-align:right}
   .row-summary{
     display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;
     margin-top:5px;font-size:11.5px;line-height:1.6;color:var(--muted);
@@ -904,6 +910,7 @@ BRIEF.items = _allItems;
     html += '<div class="row-num tnum">' + String(i + 1).padStart(2, '0') + '</div>';
     html += '<div class="row-main"><div class="row-title" title="' + esc(item.title) + '">' + wordHtml(item.title) + '</div>';
     html += '<div class="row-meta">' + catDot(item)
+         + (item.is_new ? '<span class="badge-new">new</span>' : '')
          + '<span class="src">' + esc(item.source) + '</span>';
     if (item.type) html += '<span class="sep">·</span><span class="typ">' + esc(item.type) + '</span>';
     if (isLead) html += '<span class="badge-lead">头条</span>';
