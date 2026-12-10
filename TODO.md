@@ -1,24 +1,26 @@
 # TODO — SecurityInfo 架构精简
 
 > 更新时间：2026-12-10
-> 当前状态：阶段 0、1、2 的代码与文档均已完成，隔离环境全量门禁通过；**尚未提交、尚未部署生产**。
+> 当前状态：阶段 0、1、2 已完成并部署生产；`cybersec-favorites.service`（8093）已切换到公网精简入口。
 
 ## 剩余工作
 
-1. **用户验收阶段 2 改动**：重点确认「公网 8093 只保留收藏/标注 API」「管道 3 段 2 检查点」「本机配置 CLI」三项行为符合预期。
-2. **提交代码**：验收通过后按项目提交规范分组提交（阶段 0/1/2 的改动目前都还在工作树里，未入库）。
-3. **生产部署（需单独确认）**：
-   - 备份生产代码与 `cybersec-favorites.service`；
-   - 同步代码后把 8093 的 `ExecStart` 从 `server/config_server.py` 换成 `server/api_server.py`；
-   - 重启后验证 `/bookmarks`、`/api/favorites`、`/api/annotations` 为 200，`/api/config/*` 为 404；
-   - 回滚方式：把 `ExecStart` 改回 `config_server.py` 并重启。
-4. **生产首跑复核**：部署后按 `AGENTS.md` §7 检查 `data/pipeline_run.json` 的 `audit.input_changed_during_report` 与
-   `selection.checks.report_accepted_not_in_translated_or_rolling` 均为空。
+1. **生产首次定时运行复核**：下一次自动日更为 2026-12-11 08:00，运行后检查
+   `data/pipeline_run.json` 的 `audit.input_changed_during_report` 与
+   `selection.checks.report_accepted_not_in_translated_or_rolling` 均为空，并确认页面正常发布。
+2. **推送代码（可选）**：本地已提交 `c634a52`，尚未 `git push`；确认后推送到 `origin/main`。
+3. **日常观察**：公网 8093 只保留收藏/标注；如配置后台需要远程使用，改走本机 8090 或 SSH 隧道，不要再暴露到公网。
 
 ## 交接信息
 
-- 隔离验证目录：远程 `/tmp/phase0_check`；冻结快照 `/tmp/phase0_snapshot`。
-- 阶段 2 门禁结果：分类 44/50（88%）、摘要 75/75、评分 golden PASS、单测 20/20、重放对比 PASS、
-  完整管道 `accepted=64 / review=15 / 120 条`，与改造前一致。
-- 生产环境：`ubuntu@124.223.83.69:42222`，部署细节见 `docs/server_deployment.md`（gitignored）。
-- 约束：不删除停用信源（只归档）、`data/state/` 与 `data/favorites/` 不进中间产物清理、标注只追加。
+- 生产部署：2026-12-10 13:58，71 个文件 sha256 全通过；服务单元备份
+  `/tmp/cybersec_stage2_20261210-135841/cybersec-favorites.service`。
+- 验证结果：`/bookmarks`、`/api/favorites`、`/api/annotations` 回环 200；
+  `/api/config/*`、`/config.html`、`/reports/*`、`/api/pipeline/*` 回环 404；
+  公网未登录 `/bookmarks` 401（Caddy 认证前置正常）；`hub_server_health.py 8090` 返回 `[OK] hub healthy`。
+- 阶段 2 门禁：分类 44/50（88%）、摘要 75/75、评分 golden PASS、单测 20/20、重放对比 PASS、
+  完整管道 `accepted=64 / review=15 / 120 条`（148.4 秒），与改造前一致。
+- 生产目录：`/home/ubuntu/.hermes/profiles/zhuanjia/workspace/hub/cybersec`；
+  解释器 `venv/bin/python`；部署细节见 `docs/server_deployment.md`（gitignored）。
+- 回滚：把 `cybersec-favorites.service` 的 `ExecStart` 改回 `server/config_server.py`，
+  `sudo systemctl daemon-reload && sudo systemctl restart cybersec-favorites.service`。
