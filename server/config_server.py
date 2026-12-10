@@ -51,7 +51,7 @@ _DATA_DIR = None
 _REPORT_DIR = None
 _SETTINGS_PATH = None
 _SOURCES_PATH = None
-_LLM_PATH = None
+_CATEGORIES_PATH = None
 _SCORING_KEYWORDS_PATH = None
 _PIPELINE_LOG_PATH = None
 
@@ -71,7 +71,7 @@ _STATIC_ALLOW_PREFIXES = ("reports/", "pipeline/assets/")
 
 def _init_paths(project_dir: str | None = None):
     global _PROJECT_DIR, _CONFIG_DIR, _DATA_DIR, _REPORT_DIR
-    global _SETTINGS_PATH, _SOURCES_PATH, _LLM_PATH
+    global _SETTINGS_PATH, _SOURCES_PATH, _CATEGORIES_PATH
     global _PIPELINE_LOG_PATH, _SCORING_KEYWORDS_PATH, _FAVORITES
     global _ANNOTATIONS
 
@@ -84,7 +84,7 @@ def _init_paths(project_dir: str | None = None):
     _REPORT_DIR = _PROJECT_DIR / "reports"
     _SETTINGS_PATH = _CONFIG_DIR / "settings.json"
     _SOURCES_PATH = _CONFIG_DIR / "source_config.yaml"
-    _LLM_PATH = _CONFIG_DIR / "llm_config.yaml"
+    _CATEGORIES_PATH = _CONFIG_DIR / "categories.json"
     _SCORING_KEYWORDS_PATH = _CONFIG_DIR / "scoring_keywords.json"
     _PIPELINE_LOG_PATH = _DATA_DIR / "pipeline_run.log"
 
@@ -258,6 +258,8 @@ _ALLOWED_SETTINGS_SPEC = {
     "images": {"enabled": bool, "max_bytes": int, "max_per_article": int,
                "timeout": (int, float), "concurrency": int,
                "retention_days": int},
+    # 产物预压缩：关闭时必须同时删除旧 .gz，见 pipeline.utils.precompress
+    "output": {"precompress": bool},
     # translate.only_displayed 只翻最终上屏的条目（省额度）；cache_enabled/retry_times/
     # cache_max_entries 控制译文落盘缓存与失败重试（2026-11-10）。
     "translate": {"timeout": (int, float), "fields": list,
@@ -268,7 +270,6 @@ _ALLOWED_SETTINGS_SPEC = {
     # 其余用 max_chars；min_chars 低于则退化为"原文节选"。
     "summary": {"max_chars": int, "short_max_chars": int, "min_chars": int,
                 "short_categories": list},
-    "category_order": list,
     # 日报滚动窗口（2026-11-11 日更改造）：是否把近 N 天已收录条目合并进来、
     # 窗口天数与窗口级单源上限。report.rolling 是二级嵌套，单独用
     # _sanitize_rolling() 校验（见下方调用处），否则会被当作未声明键丢弃。
@@ -349,9 +350,6 @@ def sanitize_settings(raw: dict) -> dict:
         else:
             if not isinstance(val, spec) or isinstance(val, bool):
                 raise ConfigValidationError(f"{key} 类型不正确")
-            if key == "category_order":
-                if not all(isinstance(x, str) and x.strip() for x in val):
-                    raise ConfigValidationError("category_order 必须是字符串数组")
             out[key] = val
 
     dedup = out.get("dedup", {})
@@ -481,26 +479,6 @@ def validate_scoring_config(cfg: dict) -> None:
                 "thresholds.min_strong_for_accept 必须在 0-20 之间（0 表示不启用该门槛）")
 
 
-def validate_llm_yaml(text: str) -> None:
-    import yaml
-
-    if not text or not text.strip():
-        raise ConfigValidationError("内容为空，拒绝写入")
-    try:
-        data = yaml.safe_load(text)
-    except yaml.YAMLError as e:
-        raise ConfigValidationError(f"YAML 语法错误: {e}") from e
-    if not isinstance(data, dict):
-        raise ConfigValidationError("根节点必须是映射")
-    if "enabled" not in data:
-        raise ConfigValidationError("缺少 enabled 字段")
-    provider = data.get("provider")
-    if provider is not None and provider not in ("extractive", "openai", "anthropic", "ollama"):
-        raise ConfigValidationError(f"provider 非法: {provider}")
-    if data.get("enabled") and provider and provider != "extractive" and not data.get("api_key"):
-        raise ConfigValidationError("启用 LLM 时必须填写 api_key，否则管道会静默回退")
-
-
 # ── 认证配置（从环境变量读取，留空则不启用）──
 _CONFIG_USER = os.environ.get("CONFIG_USERNAME", "")
 _CONFIG_PASS = os.environ.get("CONFIG_PASSWORD", "")
@@ -595,6 +573,14 @@ def _check_auth(handler) -> bool:
 # ── Request Handler ──
 
 class ConfigHandler(http.server.SimpleHTTPRequestHandler):
+    # 公开 API 模式（8093）：只放行收藏/标注路由，不提供配置、管道与报告静态文件。
+    # 本机配置后台仍用默认 False，功能不变。
+    public_only = False
+    PUBLIC_GET_EXACT = frozenset({
+        "/bookmarks", "/api/favorites", "/api/favorites/export",
+        "/api/annotations", "/api/annotations/export", "/favicon.ico",
+    })
+    PUBLIC_GET_PREFIXES = ("/api/favorites/assets/",)
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, directory=str(_PROJECT_DIR), **kwargs)
@@ -745,15 +731,27 @@ class ConfigHandler(http.server.SimpleHTTPRequestHandler):
         self.wfile.write(raw)
         return True
 
-    # ── UA 检测 ──
-    @staticmethod
-    def _is_mobile_ua(ua: str) -> bool:
-        """检查 User-Agent 是否为移动端"""
-        keywords = ("mobile", "android", "iphone", "ipad", "phone",
-                    "ipod", "opera mini", "blackberry", "webos", "iemobile")
-        return any(k in ua.lower() for k in keywords)
+    def _public_route_allowed(self, method: str, path: str) -> bool:
+        if not self.public_only:
+            return True
+        if method == "GET":
+            return (path in self.PUBLIC_GET_EXACT
+                    or path.startswith(self.PUBLIC_GET_PREFIXES)
+                    or bool(_favorite_id_from_path(path)))
+        if method in ("PUT", "DELETE"):
+            return bool(_favorite_id_from_path(path))
+        if method == "POST":
+            return path in ("/api/favorites", "/api/annotations")
+        return False
 
     def send_head(self):
+        if self.public_only:
+            path = urllib.parse.urlparse(self.path).path.rstrip("/")
+            if path == "/bookmarks":
+                self._serve_file(_PROJECT_DIR / "server" / "bookmarks.html")
+            else:
+                self.send_error(404, "Not Found")
+            return None
         if not self._guard_static():
             return None
         path = self.translate_path(self.path)
@@ -823,13 +821,13 @@ class ConfigHandler(http.server.SimpleHTTPRequestHandler):
     def _do_get_impl(self):
         parsed = urllib.parse.urlparse(self.path)
         path = parsed.path.rstrip("/")
+        if not self._public_route_allowed("GET", path):
+            send_json(self, {"error": "Not found"}, 404)
+            return
 
-        # 根路径：根据 UA 直接返回对应版本
+        # 根路径：单份响应式报告
         if path == "" or path == "/":
-            ua = self.headers.get("User-Agent", "")
-            is_mobile = self._is_mobile_ua(ua)
-            report_path = (_PROJECT_DIR / "reports" / "Security_Reports_mobile.html"
-                           if is_mobile else _PROJECT_DIR / "reports" / "Security_Reports.html")
+            report_path = _PROJECT_DIR / "reports" / "Security_Reports.html"
             if report_path.exists():
                 self._serve_file(report_path)
                 return
@@ -857,26 +855,18 @@ class ConfigHandler(http.server.SimpleHTTPRequestHandler):
             self.end_headers()
             return
 
-        # UA 检测：直接返回对应版本内容（不重定向）
-        if path in ("/reports/Security_Reports.html", "/reports/Security_Reports_mobile.html"):
-            ua = self.headers.get("User-Agent", "")
-            want_mobile = self._is_mobile_ua(ua)
-            is_on_mobile = path.endswith("_mobile.html")
-            if want_mobile != is_on_mobile:
-                correct = (_PROJECT_DIR / "reports" / "Security_Reports_mobile.html"
-                           if want_mobile else _PROJECT_DIR / "reports" / "Security_Reports.html")
-                if correct.exists():
-                    self._serve_file(correct)
-                    return
-            # UA 匹配 → 正常走静态文件服务
+        # 旧移动版链接兼容：单 HTML 后统一重定向到同一份报告
+        if path == "/reports/Security_Reports_mobile.html":
+            self.send_response(302)
+            self.send_header("Location", "/reports/Security_Reports.html")
+            self.end_headers()
+            return
 
         # ── API routes ──
         if path == "/api/config/sources":
             return self._get_sources()
         elif path == "/api/config/settings":
             return self._get_settings()
-        elif path == "/api/config/llm":
-            return self._get_llm()
         elif path == "/api/pipeline/status":
             return self._pipeline_status()
         elif path == "/api/config/category_order":
@@ -919,13 +909,14 @@ class ConfigHandler(http.server.SimpleHTTPRequestHandler):
     def _do_put_impl(self):
         parsed = urllib.parse.urlparse(self.path)
         path = parsed.path.rstrip("/")
+        if not self._public_route_allowed("PUT", path):
+            send_json(self, {"error": "Not found"}, 404)
+            return
 
         if path == "/api/config/sources":
             return self._put_sources()
         elif path == "/api/config/settings":
             return self._put_settings()
-        elif path == "/api/config/llm":
-            return self._put_llm()
         elif path == "/api/config/category_order":
             return self._put_category_order()
         elif path == "/api/config/security_keywords":
@@ -942,6 +933,9 @@ class ConfigHandler(http.server.SimpleHTTPRequestHandler):
     def _do_post_impl(self):
         parsed = urllib.parse.urlparse(self.path)
         path = parsed.path.rstrip("/")
+        if not self._public_route_allowed("POST", path):
+            send_json(self, {"error": "Not found"}, 404)
+            return
 
         if path == "/api/pipeline/run":
             return self._run_pipeline()
@@ -955,6 +949,9 @@ class ConfigHandler(http.server.SimpleHTTPRequestHandler):
     def _do_delete_impl(self):
         parsed = urllib.parse.urlparse(self.path)
         path = parsed.path.rstrip("/")
+        if not self._public_route_allowed("DELETE", path):
+            send_json(self, {"error": "Not found"}, 404)
+            return
 
         favorite_id = _favorite_id_from_path(path)
         if favorite_id:
@@ -985,31 +982,31 @@ class ConfigHandler(http.server.SimpleHTTPRequestHandler):
         ok = write_json(_SETTINGS_PATH, settings)
         send_json(self, {"ok": ok, "settings": settings})
 
-    def _get_llm(self):
-        text = read_yaml(_LLM_PATH)
-        send_json(self, {"ok": True, "yaml": text})
-
-    def _put_llm(self):
-        data = json.loads(read_body(self))
-        text = data.get("yaml", "")
-        validate_llm_yaml(text)
-        ok = write_yaml(_LLM_PATH, text)
-        send_json(self, {"ok": ok})
-
     def _get_category_order(self):
-        cfg = read_json(_SETTINGS_PATH)
-        order = cfg.get("category_order", [])
+        data = read_json(_CATEGORIES_PATH)
+        rows = data.get("categories") if isinstance(data, dict) else data
+        order = [r.get("name") for r in (rows or [])
+                 if isinstance(r, dict) and r.get("report_visible", True)]
         send_json(self, {"ok": True, "order": order})
 
     def _put_category_order(self):
         data = json.loads(read_body(self))
         order = data.get("order", [])
-        if not isinstance(order, list) or not all(
+        if not isinstance(order, list) or not order or not all(
                 isinstance(x, str) and x.strip() for x in order):
             raise ConfigValidationError("order 必须是非空字符串数组")
-        cfg = read_json(_SETTINGS_PATH)
-        cfg["category_order"] = order
-        ok = write_json(_SETTINGS_PATH, sanitize_settings(cfg))
+        cfg = read_json(_CATEGORIES_PATH)
+        rows = cfg.get("categories") if isinstance(cfg, dict) else cfg
+        if not isinstance(rows, list) or not rows:
+            raise ConfigValidationError("categories.json 结构异常，拒绝写入")
+        by_name = {r.get("name"): r for r in rows if isinstance(r, dict)}
+        unknown = [x for x in order if x not in by_name]
+        if unknown:
+            raise ConfigValidationError(f"未知分类: {unknown}")
+        ordered = [by_name[x] for x in order]
+        ordered += [r for r in rows if isinstance(r, dict) and r.get("name") not in order]
+        payload = {"version": cfg.get("version", 1), "categories": ordered} if isinstance(cfg, dict) else {"version": 1, "categories": ordered}
+        ok = write_json(_CATEGORIES_PATH, payload)
         send_json(self, {"ok": ok})
 
     def _get_source_status(self):
@@ -1317,6 +1314,19 @@ class ConfigHTTPServer(http.server.ThreadingHTTPServer):
     allow_reuse_address = True
 
 
+def configure_auth():
+    """从环境变量/项目 .env 读取 Basic Auth；两个服务入口共用。"""
+    global _CONFIG_USER, _CONFIG_PASS, _AUTH_ENABLED
+    try:
+        from dotenv import load_dotenv
+        load_dotenv(_PROJECT_DIR / ".env", override=False)
+    except ImportError:
+        pass
+    _CONFIG_USER = os.environ.get("CONFIG_USERNAME", "")
+    _CONFIG_PASS = os.environ.get("CONFIG_PASSWORD", "")
+    _AUTH_ENABLED = bool(_CONFIG_USER and _CONFIG_PASS)
+
+
 def main():
     import argparse
     parser = argparse.ArgumentParser(description="安全管理后台配置服务器")
@@ -1332,15 +1342,7 @@ def main():
     port = args.port
 
     # 显式从项目目录加载 .env（进程启动时的 cwd 可能不是项目根）
-    try:
-        from dotenv import load_dotenv
-        load_dotenv(_PROJECT_DIR / ".env", override=False)
-    except ImportError:
-        pass
-    global _CONFIG_USER, _CONFIG_PASS, _AUTH_ENABLED
-    _CONFIG_USER = os.environ.get("CONFIG_USERNAME", "")
-    _CONFIG_PASS = os.environ.get("CONFIG_PASSWORD", "")
-    _AUTH_ENABLED = bool(_CONFIG_USER and _CONFIG_PASS)
+    configure_auth()
 
     if _AUTH_ENABLED:
         print(f"[CONFIG] 认证已启用（用户: {_CONFIG_USER}）")

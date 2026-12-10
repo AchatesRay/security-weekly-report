@@ -38,6 +38,8 @@ FEED_CACHE_DIR = DATA_DIR / "state" / "feed_cache"
 
 # 连续失败达到此值后进入退避重试（不再永久禁用）
 MAX_CONSECUTIVE_FAILURES = 5
+# 观察名单：配置 schedule: weekly 的源，距上次成功满 7 天才再抓
+OBSERVATION_INTERVAL_DAYS = 7
 # 退避间隔上限（轮）
 MAX_COOLDOWN_ROUNDS = 16
 # 健康记录里存放运行轮次的保留键
@@ -237,6 +239,39 @@ def _backoff_rounds(fails: int) -> int:
     """连续失败次数 → 退避轮数（1,2,4,8,...,MAX_COOLDOWN_ROUNDS）"""
     over = max(0, fails - MAX_CONSECUTIVE_FAILURES)
     return min(2 ** over, MAX_COOLDOWN_ROUNDS)
+
+
+def _source_interval_days(source: dict) -> int:
+    """返回抓取间隔天数；0 表示每天抓。"""
+    schedule = str(source.get("schedule") or "daily").strip().lower()
+    if schedule in ("weekly", "week", "7d"):
+        return OBSERVATION_INTERVAL_DAYS
+    return 0
+
+
+def _source_due(health: dict, source: dict,
+                now: datetime | None = None) -> tuple[bool, str]:
+    """判断观察名单信源本轮是否到期。
+
+    以 ``last_success`` 而不是“星期几”为准：某轮管道失败或站点当天不可达时，
+    下一个成功日会自动补抓，不会白等一周；失败重试仍受原有指数退避约束。
+    """
+    interval = _source_interval_days(source)
+    if interval <= 0:
+        return True, ""
+    last = (health.get(source.get("name", "")) or {}).get("last_success") or ""
+    if not last:
+        return True, ""
+    try:
+        last_dt = datetime.fromisoformat(last)
+        if last_dt.tzinfo is not None:
+            last_dt = last_dt.astimezone().replace(tzinfo=None)
+        now = now or datetime.now()
+        if (now - last_dt).total_seconds() >= interval * 86400:
+            return True, ""
+    except (TypeError, ValueError):
+        return True, ""
+    return False, f"观察名单：每 {interval} 天抓取，上次成功 {last[:10]}"
 
 
 def _should_backoff(health: dict, name: str, round_no: int) -> tuple[bool, str]:
@@ -670,8 +705,12 @@ async def fetch_all() -> list[dict]:
     health = _load_health()
     round_no = _next_round(health)
 
-    sources, backoff = [], []
+    sources, backoff, waiting = [], [], []
     for s in all_sources:
+        due, due_reason = _source_due(health, s)
+        if not due:
+            waiting.append((s, due_reason))
+            continue
         skip, reason = _should_backoff(health, s["name"], round_no)
         (backoff if skip else sources).append((s, reason))
 
@@ -679,9 +718,13 @@ async def fetch_all() -> list[dict]:
         print(f"[FETCHER] 退避跳过 {len(backoff)} 个信源（连续失败后按指数间隔重试）:")
         for s, reason in backoff:
             print(f"  ⏳ {s['name']}: {reason}")
+    if waiting:
+        print(f"[FETCHER] 观察名单跳过 {len(waiting)} 个信源（距上次成功未满 7 天）:")
+        for s, reason in waiting:
+            print(f"  🕒 {s['name']}: {reason}")
 
     print(f"[FETCHER] 开始抓取 {len(sources)} 个信源（退避跳过 {len(backoff)} 个，"
-          f"第 {round_no} 轮）...")
+          f"观察名单 {len(waiting)} 个，第 {round_no} 轮）...")
 
     headers = {
         "User-Agent": random.choice(USER_AGENTS),
@@ -748,6 +791,19 @@ async def fetch_all() -> list[dict]:
     _save_health(health)
 
     DATA_DIR.mkdir(parents=True, exist_ok=True)
+    # raw_items 不再重复保存整份 XML：成功响应先确保写入 feed_cache，
+    # 再清空 xml_text。解析步骤（含 --skip-fetch）从缓存按源名读取。
+    # 缓存写失败时保留 xml_text，宁可多占空间也不能丢内容。
+    for r in results:
+        name = r.get("source_name", "")
+        text = r.get("xml_text") or ""
+        if not name or not text:
+            continue
+        cache = _feed_cache_path(name)
+        if not cache.exists() or cache.stat().st_size == 0:
+            _write_feed_cache(name, text)
+        if cache.exists() and cache.stat().st_size > 0:
+            r["xml_text"] = ""
     atomic_write(RAW_ITEMS_PATH, results, indent=2)
 
     # 每个信源的抓取状态（供管理后台展示）

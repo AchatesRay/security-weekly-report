@@ -1,0 +1,329 @@
+# 已停用信源归档（2026-12-10 自 source_config.yaml 迁出）
+# 仅作记录，不参与抓取；不要删除。恢复时把整块搬回 source_config.yaml 并改 enabled: true。
+
+sources:
+- name: 360 Netlab
+  group: 国内信源
+  url: https://360.net/research/analysis/
+  type: scraper
+  language: zh
+  # 2026-11-16 停用：该页是 2020–2025 年的历史文章存档（最新一篇 2025-02），
+  # 且没有日期字段，抓回的 8 条旧文一直占着版面、也占满单源配额，
+  # 把当天真正的新稿挤掉。换到可用入口并补上 date_selector 后再启用。
+  enabled: false
+  scraper_config:
+    article_selector: "li[id^=article]"
+    title_selector: "h3.post__title a"
+    summary_selector: "p.post__digest"
+    date_selector: "time, .post__date, .date"
+    link_base: "https://360.net/"
+- name: Anthropic Blog
+  group: AI厂商
+  url: https://www.anthropic.com/feed.xml
+  type: rss
+  language: en
+  enabled: false
+  note: feed.xml 返回 404（Anthropic 已移除公共 RSS）
+- name: Anthropic Engineering
+  group: AI厂商
+  url: https://raw.githubusercontent.com/Olshansk/rss-feeds/main/feeds/feed_anthropic_engineering.xml
+  type: rss
+  language: en
+  enabled: false
+- name: Anthropic News
+  group: AI厂商
+  url: https://raw.githubusercontent.com/alan-turing-institute/ai-rss-feeds/refs/heads/main/feeds/anthropic-news.xml
+  type: rss
+  language: en
+  enabled: false
+- name: Anthropic Red Team
+  group: AI厂商
+  url: https://raw.githubusercontent.com/Olshansk/rss-feeds/main/feeds/feed_anthropic_red.xml
+  type: rss
+  language: en
+  enabled: false
+- name: Azure Security Blog
+  group: 安全厂商
+  url: https://techcommunity.microsoft.com/t5/security-compliance-and-identity/bg-p/SecurityComplianceIdentity/feed
+  type: rss
+  language: en
+  enabled: false
+- name: BleepingComputer
+  group: 安全媒体
+  url: https://www.bleepingcomputer.com/feed/
+  type: rss
+  language: en
+  # 2026-11-16 停用：Cloudflare 反爬，浏览器 UA 也返回 403。
+  enabled: false
+- name: CERT-FR (ANSSI)
+  group: 政府与CERT
+  url: https://www.cert.ssi.gouv.fr/feed/
+  type: rss
+  language: fr
+  enabled: false
+- name: CERT.hr (Croatia)
+  group: 政府与CERT
+  url: https://www.cert.hr/feed
+  type: rss
+  language: hr
+  enabled: false
+- name: CERT/CC Vulnerability Notes
+  group: 政府与CERT
+  url: https://www.kb.cert.org/vulfeed/
+  type: rss
+  language: en
+  enabled: false
+- name: CISA Alerts
+  group: 政府与CERT
+  url: https://www.cisa.gov/cybersecurity-advisories/alerts.xml
+  type: rss
+  language: en
+  # 2026-11-16 停用：CISA 已对订阅地址做反爬，浏览器 UA 也返回 403。
+  enabled: false
+- name: Dark Reading
+  group: 安全媒体
+  url: https://www.darkreading.com/rss.xml
+  type: rss
+  language: en
+  # 2026-11-14 停用（用户决定）：pass_through 直采的访谈/观点稿多为 0 分产业内容，
+  # 标注证据显示它们进不了主榜、只在「待复核」里制造噪声。保留条目留作记录，不删除。
+  enabled: false
+  # 全站 Cloudflare JS 挑战（2026-11-11 实测：7 种 UA + 无头 Chrome 均返回 403）。
+  # 正文不可得，只用 RSS 的标题 + 1~2 句摘要；标记后 step 5 不再做必败的正文请求。
+  fulltext: false
+  # 关注源直采：观点/运营栏目与 AI 安全关键词命中的条目不走 80 分线，
+  # 直接进「待复核」板块（每期每源最多 max_items 条），主榜阈值不受影响。
+  pass_through:
+    enabled: true
+    target: review
+    max_items: 6
+    sections:
+      - cybersecurity-operations
+      - cyber-risk
+    keywords:
+      - AI
+      - LLM
+      - Claude
+      - Anthropic
+      - CISO
+      - incident
+      - incident response
+      - automation
+      - automating
+      - autonomous
+      - model training
+      - training data
+      - 大模型
+      - 智能体
+- name: DeepSeek
+  group: AI厂商
+  url: https://deepseek.com/feed.xml
+  type: rss
+  language: zh
+  # 2026-11-16 停用：feed.xml 404，站点已无 RSS。
+  enabled: false
+- name: GitHub Security Advisories
+  group: 开发者社区
+  url: https://github.com/advisories.rss
+  type: rss
+  language: en
+  enabled: false
+- name: Google AI Blog
+  group: AI厂商
+  url: https://blog.google/technology/ai/rss/
+  type: rss
+  language: en
+  enabled: false
+- name: Google Cloud Security Blog
+  group: 安全厂商
+  url: https://cloud.google.com/blog/products/identity-security/rss/
+  type: rss
+  language: en
+  enabled: false
+- name: INTERPOL Cyber Threats
+  group: 政府与CERT
+  url: https://www.interpol.int/feed
+  type: rss
+  language: en
+  enabled: false
+- name: Intezer Blog
+  group: 安全厂商
+  url: https://intezer.com/blog/feed
+  type: rss
+  language: en
+  enabled: false
+  note: feed 返回 404（Intezer 可能移除了 RSS）
+- name: JPCERT/CC Blog
+  group: 政府与CERT
+  url: https://blogs.jpcert.or.jp/en/atom.xml
+  type: rss
+  language: en
+  enabled: false
+- name: LWN.net
+  group: 安全媒体
+  url: https://lwn.net/headlines/newrss
+  type: rss
+  language: en
+  enabled: false
+- name: Mandiant / Google Cloud Threat Intel
+  group: 安全厂商
+  url: https://cloudblog.withgoogle.com/topics/threat-intelligence/rss/
+  type: rss
+  language: en
+  enabled: false
+- name: Meta AI Blog
+  group: AI厂商
+  url: https://ai.meta.com/blog/rss/
+  type: rss
+  language: en
+  enabled: false
+- name: Microsoft Entra Blog
+  group: 安全厂商
+  url: https://techcommunity.microsoft.com/t5/microsoft-entra-blog/bg-p/EntraBlog/feed
+  type: rss
+  language: en
+  enabled: false
+- name: Mistral AI
+  group: AI厂商
+  url: https://raw.githubusercontent.com/0xSMW/rss-feeds/main/feeds/feed_mistral_news.xml
+  type: rss
+  language: en
+  enabled: false
+- name: NVD
+  group: 政府与CERT
+  url: https://nvd.nist.gov/vuln/search/results?form_type=RSS&results_type=RSS&query=
+  type: rss
+  language: en
+  # 2026-11-16 停用：该 RSS 地址已失效（301 跳回普通搜索页，拿不到 XML）。
+  enabled: false
+- name: OWASP Blog
+  group: 开发者社区
+  url: https://owasp.org/feed.xml
+  type: rss
+  language: en
+  # 2026-11-16 停用：/feed.xml、/feed/、/blog/feed.xml 均 404，暂无可用订阅源。
+  enabled: false
+- name: Packet Storm Security
+  group: 开发者社区
+  url: https://rss.packetstormsecurity.com/
+  type: rss
+  language: en
+  # 2026-11-16 停用：rss.packetstormsecurity.com 无法连接（主站可达但无订阅输出）。
+  enabled: false
+- name: Reddit r/netsec
+  group: 开发者社区
+  url: https://www.reddit.com/r/netsec/.rss
+  type: rss
+  language: en
+  enabled: false
+- name: Reuters Cybersecurity
+  group: 安全媒体
+  url: https://www.reuters.com/feed/
+  type: rss
+  language: en
+  enabled: false
+- name: SecurityWeek
+  group: 安全媒体
+  url: https://feeds.feedburner.com/securityweek
+  type: rss
+  language: en
+  enabled: false
+- name: Socket.dev Blog
+  group: 开发者社区
+  url: https://socket.dev/blog/feed
+  type: rss
+  language: en
+  enabled: false
+- name: Sysdig Blog
+  group: 安全厂商
+  url: https://sysdig.com/blog/feed/
+  type: rss
+  language: en
+  enabled: false
+- name: The Hacker News
+  group: 安全媒体
+  url: https://feeds.feedburner.com/TheHackersNews
+  type: rss
+  language: en
+  enabled: false
+- name: The Record / Recorded Future
+  group: 安全媒体
+  url: https://therecord.media/feed/
+  type: rss
+  language: en
+  enabled: false
+- name: WIRED Security
+  group: 安全媒体
+  url: https://www.wired.com/feed/tag/security/latest/rss
+  type: rss
+  language: en
+  enabled: false
+- name: xAI News
+  group: AI厂商
+  url: https://raw.githubusercontent.com/0xSMW/rss-feeds/main/feeds/feed_xai_news.xml
+  type: rss
+  language: en
+  enabled: false
+- name: 嘶吼 RoarTalk
+  group: 国内信源
+  url: https://www.4hou.com/feed
+  type: rss
+  language: zh
+  enabled: false
+- name: 深信服安全研究
+  group: 国内信源
+  # 2026-11-14 实测 /feed 返回风控/JS 页面，不是 RSS；暂无合适替代
+  # （千里目公众号以漏洞通告为主，按「排除具体漏洞分析利用」要求不新增）
+  url: https://sec.sangfor.com.cn/feed
+  type: rss
+  language: zh
+  enabled: false
+  note: 官网 RSS 已失效，2026-11-14 停用
+- name: HackerOne Hacktivity
+  group: 开发者社区
+  url: https://hackerone.com/hacktivity.rss
+  type: rss
+  language: en
+  enabled: false
+- name: Huntress Blog
+  group: 安全厂商
+  url: https://www.huntress.com/blog
+  type: scraper
+  language: en
+  enabled: false
+- name: Semantic Scholar
+  group: 学术论文
+  url: https://api.semanticscholar.org/graph/v1/paper/search?query=cybersecurity&limit=50&fields=title,url,abstract,publicationDate,authors
+  type: api
+  language: en
+  enabled: false
+- name: MITRE ATT&CK
+  group: 标准框架
+  url: https://medium.com/feed/mitre-attack
+  type: rss
+  language: en
+  # 2026-11-16 停用：medium.com 在服务器网络环境不可达（多次超时）。
+  enabled: false
+
+- name: HiddenLayer Reports
+  group: AI厂商
+  url: https://www.hiddenlayer.com/innovation-hub/reports-and-guides
+  type: scraper
+  language: en
+  enabled: false
+  scraper_config:
+    article_selector: ".cms-posts"
+    title_selector: "[fs-list-field='title']"
+    summary_selector: ".u-text-regular.blog-subtitle"
+    link_selector: ".card_link"
+
+# ── 标准 / 基准 / 社区 ──
+
+- name: Google Project Zero
+  group: 开发者社区
+  url: https://googleprojectzero.blogspot.com/feeds/posts/default
+  type: rss
+  language: en
+  # 2026-11-16 停用：blogspot.com 在服务器网络环境不可达（多次超时）。
+  enabled: false
+  note: blogspot.com 在此环境无法连接，暂不可用

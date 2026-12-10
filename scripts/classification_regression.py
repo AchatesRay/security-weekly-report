@@ -13,8 +13,10 @@
     python scripts/classification_regression.py --min-accuracy 0.85
 
 样本是 2026-11-15 管道产物里的 50 条随机抽样（seed=42），人工标注主题分类。
-``--input`` 默认读最新的 ``data/translated_items.json``；样本 item_id 不在输入
-文件里时会跳过并在结果里标明（换了一批数据后请重新抽样补标注）。
+默认读冻结样本 ``tests/fixtures/classification_50.json``（含 ``golden_expected``），
+不再依赖“最新一轮 translated_items 恰好包含这 50 条”。只有显式传 ``--input``
+才会改读运行产物；此时默认要求 50 条全部命中，缺一条即失败，避免在残缺样本上
+算出假性 PASS。确需在部分样本上调试时加 ``--allow-missing``。
 """
 
 from __future__ import annotations
@@ -32,6 +34,8 @@ if str(ROOT) not in sys.path:
 from pipeline.steps.scorer import SecurityScorer  # noqa: E402
 
 # item_id, 人工判定的分类前缀, 标题（仅用于报告可读性）
+DEFAULT_FIXTURE = ROOT / "tests" / "fixtures" / "classification_50.json"
+
 GOLDEN: list[tuple[str, str, str]] = [
     ("afcc6182f0765042", "②", "出成绩了！Avaddon勒索病毒劣迹昭著，6月勒索病毒占比TOP 10榜上有名"),
     ("c16fd93cff1f7239", "②", "360CERT网络安全十月月报：十月全球新增7大活跃勒索病毒家族"),
@@ -103,10 +107,14 @@ def _short(cat: str) -> str:
 
 def main() -> int:
     ap = argparse.ArgumentParser(description="分类回归（固定 50 条人工标注）")
-    ap.add_argument("--input", default=str(ROOT / "data" / "translated_items.json"),
-                    help="translated_items.json 路径")
-    ap.add_argument("--min-accuracy", type=float, default=0.80,
-                    help="低于该准确率时返回非 0（默认 0.80）")
+    default_input = DEFAULT_FIXTURE if DEFAULT_FIXTURE.exists() else (
+        ROOT / "data" / "translated_items.json")
+    ap.add_argument("--input", default=str(default_input),
+                    help="样本文件路径（默认 tests/fixtures/classification_50.json）")
+    ap.add_argument("--min-accuracy", type=float, default=0.88,
+                    help="低于该准确率时返回非 0（默认 0.88，即不得低于冻结基线 44/50）")
+    ap.add_argument("--allow-missing", action="store_true",
+                    help="允许样本缺失（仅调试用；默认缺一条即失败）")
     args = ap.parse_args()
 
     path = Path(args.input)
@@ -116,16 +124,39 @@ def main() -> int:
 
     with open(path, encoding="utf-8") as f:
         payload = json.load(f)
+    if isinstance(payload, dict):
+        payload = payload.get("items", [])
+    if not isinstance(payload, list):
+        print("[ERROR] 样本文件必须是 JSON 数组，或含 items 数组的对象。")
+        return 2
     items = {x.get("item_id"): x for x in payload if isinstance(x, dict)}
+    fixture_rows = [x for x in payload
+                    if isinstance(x, dict) and x.get("golden_expected")]
+    if fixture_rows and len(fixture_rows) != len(GOLDEN):
+        print(f"[ERROR] 冻结样本含 {len(fixture_rows)} 条 golden_expected，"
+              f"期望恰好 {len(GOLDEN)} 条。")
+        return 2
 
     scorer = SecurityScorer()
     rows = []
     missing = []
+    golden_by_id = {item_id: (expected, title) for item_id, expected, title in GOLDEN}
     for item_id, expected, title in GOLDEN:
         item = items.get(item_id)
         if not item:
             missing.append((item_id, expected, title))
             continue
+        # 冻结样本自带标注时以样本为准，并校验与脚本内清单一致，防止两边漂移。
+        fixture_expected = item.get("golden_expected")
+        fixture_title = item.get("golden_title")
+        if fixture_expected:
+            if fixture_expected != expected:
+                print(f"[ERROR] 样本 {item_id} 的 golden_expected={fixture_expected!r} "
+                      f"与脚本清单 {expected!r} 不一致，请先修正样本。")
+                return 2
+            if fixture_title and fixture_title != title:
+                print(f"[ERROR] 样本 {item_id} 的 golden_title 与脚本清单不一致，请先修正样本。")
+                return 2
         result = scorer.score(dict(item))
         predicted = _short(result.get("category"))
         rows.append({
@@ -139,13 +170,18 @@ def main() -> int:
 
     if not rows:
         print("[ERROR] 50 条标注样本一条都没匹配到，无法回归。")
-        print("        请确认 --input 指向包含这些 item_id 的 translated_items.json。")
+        print(f"        当前输入：{path}")
+        return 2
+    if missing and not args.allow_missing:
+        print(f"[ERROR] 缺失 {len(missing)} 条样本，已拒绝在残缺样本上计算准确率。")
+        print("        默认输入应为 tests/fixtures/classification_50.json。")
         return 2
 
     correct = sum(1 for r in rows if r["expected"] == r["predicted"])
     accuracy = correct / len(rows)
 
     print("=" * 68)
+    print(f"输入：{path}")
     print(f"分类回归：{correct}/{len(rows)} 正确，准确率 {accuracy:.1%}"
           f"（阈值 {args.min_accuracy:.0%}）")
     if missing:

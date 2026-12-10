@@ -9,7 +9,7 @@
   - 中文按**字符 3-gram**、英文按**词 3-gram** 生成特征，先做 NFKC 与
     空白归一化；标点不计入特征。
   - 正文优先级：full_body > summary；两者都太短时退回“标题 + 摘要”。
-  - 台账只记录**已经成功生成报告与移动版**的条目，且同周重跑不生效
+  - 台账只记录**已经成功生成报告**的条目，且同周重跑不生效
     （否则重跑一次就会把本周内容全部当成“已发布”而清空报告）。
 """
 
@@ -173,7 +173,7 @@ def record_published(items: list[dict], current_week: str | None = None,
                      ttl_days: int = DEFAULT_LEDGER_TTL_DAYS) -> int:
     """把本轮实际发布的条目写入台账；返回写入条数。
 
-    只应在报告与移动版都成功生成后调用。写入失败由调用方记录告警，
+    只应在报告成功生成后调用。写入失败由调用方记录告警，
     不反过来判定报告失败。
     """
     current_week = current_week or week_key()

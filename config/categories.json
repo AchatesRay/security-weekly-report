@@ -1,0 +1,69 @@
+{
+  "version": 1,
+  "categories": [
+    {
+      "name": "① AI/LLM 安全",
+      "prefix": "①",
+      "short": "AI 安全",
+      "color": "#0a84ff",
+      "report_visible": true,
+      "description": "大语言模型、智能体等AI系统的安全攻防、治理技术与风险研究"
+    },
+    {
+      "name": "② 威胁情报与攻防对抗",
+      "prefix": "②",
+      "short": "威胁情报",
+      "color": "#ff453a",
+      "report_visible": true,
+      "description": "攻防技术研究、威胁情报分析、在野攻击活动、安全运营防护体系与实战对抗"
+    },
+    {
+      "name": "③ 漏洞态势与供应链安全",
+      "prefix": "③",
+      "short": "漏洞与供应链",
+      "color": "#ff9f0a",
+      "report_visible": true,
+      "description": "漏洞披露与利用、漏洞生态态势、软件供应链安全与开源组件风险管控"
+    },
+    {
+      "name": "④ 政策法规与标准框架",
+      "prefix": "④",
+      "short": "政策与标准",
+      "color": "#30d158",
+      "report_visible": true,
+      "description": "网络安全相关法律法规、行业标准、合规要求与监管政策动态"
+    },
+    {
+      "name": "⑤ 产业动态与技术趋势",
+      "prefix": "⑤",
+      "short": "产业趋势",
+      "color": "#bf5af2",
+      "report_visible": true,
+      "description": "网络安全技术架构演进、新兴领域安全、产业发展趋势与技术创新方向"
+    },
+    {
+      "name": "⑥ 数据安全与隐私保护",
+      "prefix": "⑥",
+      "short": "数据安全",
+      "color": "#64d2ff",
+      "report_visible": true,
+      "description": "数据安全防护、隐私计算、数据治理与个人信息保护相关技术与实践"
+    },
+    {
+      "name": "⑦ 产业与商业动态",
+      "prefix": "⑦",
+      "short": "产业与商业",
+      "color": "#ffd60a",
+      "report_visible": false,
+      "description": "厂商融资、并购、市场报告、榜单、活动与商业动态"
+    },
+    {
+      "name": "未分类",
+      "prefix": "",
+      "short": "未分类",
+      "color": "#8e8e93",
+      "report_visible": true,
+      "description": "未能归入上述主题的内容"
+    }
+  ]
+}

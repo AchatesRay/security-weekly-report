@@ -278,8 +278,7 @@ class SecurityScorer:
         for kw, rule in self.ambiguity.items():
             self.ambiguity_lookup[kw.lower()] = rule
 
-        # 分类元数据
-        self.categories_meta = c.get("categories", {})
+        # 分类元数据统一由 config/categories.json 提供，这里不再重复读取
         # 内容类型元数据
         self.content_types_meta = c.get("content_types", {})
 

@@ -1,8 +1,6 @@
 """摘要模块 — 为收录内容生成中文摘要（抽取式）
 
-支持两种模式:
-  1. 抽取式摘要（默认） — 打分 + 最优连续窗口，无需外部 API
-  2. LLM 摘要（配置启用） — 预留位，**尚未实现**（见文件末尾说明）
+生成方式：打分 + 最优连续窗口，无需外部 API。
 
 数据流：classified_items.json --[本步骤]--> enhanced_items.json
 
@@ -27,16 +25,14 @@
      报告会如实标注。
 
 注意：本模块产出的摘要**永远是原文里出现过的话**（抽取式），不是模型改写。
-想要"读懂后用自己的话概括"，必须实现文件末尾的 LLM 分支（第三档，需外部服务）。
 """
 
 import json
 import re
 
 import jieba
-import yaml
 
-from ..utils import (DATA_DIR, LLM_CONFIG_PATH, SETTINGS_PATH, atomic_write)
+from ..utils import DATA_DIR, SETTINGS_PATH, atomic_write
 
 CLASSIFIED_ITEMS_PATH = DATA_DIR / "classified_items.json"
 ENHANCED_ITEMS_PATH = DATA_DIR / "enhanced_items.json"
@@ -517,24 +513,13 @@ def _pick_source_text(item: dict) -> str:
     return summary
 
 
-def process(items: list[dict], config: dict) -> list[dict]:
+def process(items: list[dict]) -> list[dict]:
     """为每条内容生成摘要（不做翻译，翻译由后续翻译步骤统一处理）"""
-    enabled = config.get("enabled", False)
-    provider = config.get("provider", "extractive")
-
-    if enabled and provider != "extractive":
-        api_key = config.get("api_key", "")
-        if not api_key:
-            print("[LLM] LLM 已启用但未配置 API Key，回退到抽取式摘要")
-            enabled = False
-    if enabled and provider != "extractive":
-        print(f"[LLM] 注意: provider={provider} 的外部调用尚未实现，本次仍使用抽取式摘要")
-
     summary_cfg = _load_summary_config()
     min_chars = summary_min_chars(summary_cfg)
     base_max = summary_max_chars("", summary_cfg)
     short_max = summary_max_chars("④ 政策法规与标准框架", summary_cfg)
-    print(f"[LLM] 摘要长度上限: {base_max} 字"
+    print(f"[SUMMARY] 摘要长度上限: {base_max} 字"
           + (f"（④/⑤ 类为 {short_max} 字）" if short_max != base_max else "")
           + f"，最短 {min_chars} 字；来源标记写入 ai_summary_kind")
 
@@ -562,54 +547,16 @@ def process(items: list[dict], config: dict) -> list[dict]:
         kinds[kind] = kinds.get(kind, 0) + 1
 
         if (idx + 1) % 20 == 0:
-            print(f"  [LLM] 进度: {idx+1}/{total}")
+            print(f"  [SUMMARY] 进度: {idx+1}/{total}")
 
-    print(f"[LLM] 摘要生成完成: {total - kinds[KIND_EMPTY]}/{total} 条生成了摘要"
+    print(f"[SUMMARY] 摘要生成完成: {total - kinds[KIND_EMPTY]}/{total} 条生成了摘要"
           f"（自动提炼 {kinds[KIND_EXTRACTIVE]}，原文节选 {kinds[KIND_FALLBACK]}，"
           f"无摘要 {kinds[KIND_EMPTY]}）")
     return items
 
 
-def _call_llm(text: str, config: dict) -> str:
-    """调用外部 LLM API 生成摘要（预留实现）"""
-    provider = config.get("provider", "openai")
-    prompt = config.get("prompt_template", "").format(
-        title="", content=text[:4000]
-    )
-    if provider == "openai":
-        import openai
-        client = openai.OpenAI(
-            api_key=config.get("api_key", ""),
-            base_url=config.get("base_url") or None,
-        )
-        resp = client.chat.completions.create(
-            model=config.get("model", "gpt-4o-mini"),
-            messages=[{"role": "user", "content": prompt}],
-            temperature=0.3,
-            max_tokens=300,
-        )
-        return resp.choices[0].message.content.strip()
-    elif provider == "anthropic":
-        import anthropic
-        client = anthropic.Anthropic(api_key=config.get("api_key", ""))
-        resp = client.messages.create(
-            model=config.get("model", "claude-sonnet-4-20250514"),
-            max_tokens=300,
-            temperature=0.3,
-            messages=[{"role": "user", "content": prompt}],
-        )
-        return resp.content[0].text.strip()
-    else:
-        raise ValueError(f"不支持的 LLM provider: {provider}")
-
-
 def run():
     """管道调用入口"""
-    if not LLM_CONFIG_PATH.exists():
-        raise FileNotFoundError(f"缺少 LLM 配置 {LLM_CONFIG_PATH}")
-    with open(LLM_CONFIG_PATH, "r", encoding="utf-8") as f:
-        config = yaml.safe_load(f) or {}
-
     if not CLASSIFIED_ITEMS_PATH.exists():
         raise FileNotFoundError(
             f"缺少阶段2产物 {CLASSIFIED_ITEMS_PATH}，无法生成摘要（请检查评分步骤）")
@@ -617,7 +564,7 @@ def run():
     with open(CLASSIFIED_ITEMS_PATH, "r", encoding="utf-8") as f:
         items = json.load(f)
 
-    result = process(items, config)
+    result = process(items)
 
     atomic_write(ENHANCED_ITEMS_PATH, result, indent=2)
     return result

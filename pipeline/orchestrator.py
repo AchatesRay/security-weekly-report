@@ -15,16 +15,21 @@
   3. **步骤产物各自独立**：每个步骤只读写自己声明的文件，输入缺失时直接
      报错，不再“有就凑合用”。
   4. 每次运行写入 data/pipeline_run.json 记录各步骤状态，便于事后定位。
+  5. 2026-12-10 增加 audit 段：记录运行 ID、输入/配置哈希、报告期间输入是否
+     被改写、translated/report/rolling 的 item_id 对账。只写 pipeline_run.json，
+     不改变报告产物与选文结果。
 """
 
 import argparse
 import asyncio
+import hashlib
 import json
 import sys
+import uuid
 from datetime import datetime
 from pathlib import Path
 
-from .utils import DATA_DIR, REPORTS_DIR, atomic_write
+from .utils import CONFIG_DIR, DATA_DIR, PROJECT_ROOT, REPORTS_DIR, atomic_write
 
 # 每次运行前需要清除的中间产物（保证不会读到上一轮残留）
 INTERMEDIATE_FILES = [
@@ -38,7 +43,7 @@ INTERMEDIATE_FILES = [
 # 抓取产物只在真正执行抓取时清除
 FETCH_OUTPUTS = ["raw_items.json"]
 
-STEPS_TOTAL = 10
+STEPS_TOTAL = 9
 
 
 class PipelineAbort(RuntimeError):
@@ -68,6 +73,145 @@ def clean_intermediates(skip_fetch: bool) -> list[str]:
     return removed
 
 
+_AUDIT_INPUTS = [
+    DATA_DIR / "raw_items.json",
+    DATA_DIR / "classified_items.json",
+    DATA_DIR / "translated_items.json",
+    DATA_DIR / "state" / "rolling_items.json",
+    DATA_DIR / "state" / "published_ledger.json",
+]
+_AUDIT_CONFIGS = [
+    CONFIG_DIR / "settings.json",
+    CONFIG_DIR / "scoring_keywords.json",
+    CONFIG_DIR / "source_config.yaml",
+]
+
+
+def _audit_key(path: Path) -> str:
+    try:
+        return str(path.relative_to(PROJECT_ROOT)).replace("\\", "/")
+    except ValueError:
+        return path.name
+
+
+def _file_fingerprint(path: Path) -> dict:
+    """记录文件大小/哈希/修改时间；审计失败绝不能影响管道。"""
+    try:
+        st = path.stat()
+        h = hashlib.sha256()
+        with path.open("rb") as f:
+            for chunk in iter(lambda: f.read(1024 * 1024), b""):
+                h.update(chunk)
+        return {
+            "bytes": st.st_size,
+            "sha256": h.hexdigest(),
+            "mtime": datetime.fromtimestamp(st.st_mtime).isoformat(timespec="seconds"),
+        }
+    except FileNotFoundError:
+        return {"missing": True}
+    except Exception as e:  # noqa: BLE001 — 审计不能拖垮主流程
+        return {"error": f"{type(e).__name__}: {e}"}
+
+
+def _fingerprints(paths: list[Path]) -> dict:
+    return {_audit_key(path): _file_fingerprint(path) for path in paths}
+
+
+def _capture_inputs(record: dict, phase: str) -> None:
+    try:
+        audit = record.setdefault("audit", {})
+        audit[phase] = _fingerprints(_AUDIT_INPUTS + _AUDIT_CONFIGS)
+    except Exception as e:  # noqa: BLE001
+        record.setdefault("audit", {}).setdefault("warnings", []).append(
+            f"capture_inputs({phase}) 失败: {type(e).__name__}: {e}")
+
+
+def _collect_selection(record: dict) -> None:
+    """记录“读了什么、选了什么”，用于解释线上报告与重放差异。"""
+    try:
+        from .steps.report_generator import get_edition
+
+        edition = get_edition()
+        manifest = _load_json(REPORTS_DIR / f"data_{edition}_manifest.json") or {}
+        if isinstance(manifest, dict) and manifest.get("items"):
+            rows = [x for x in manifest["items"] if isinstance(x, dict)]
+            accepted = [x for x in rows if x.get("decision") == "accepted"]
+            review = [x for x in rows if x.get("decision") == "review"]
+        else:
+            # 兼容旧版数据族（切换前生成的报告）
+            accepted = _load_json(REPORTS_DIR / f"data_{edition}.json") or []
+            review = _load_json(REPORTS_DIR / f"data_{edition}_review.json") or []
+        translated = _load_json(DATA_DIR / "translated_items.json") or []
+        rolling = _load_json(DATA_DIR / "state" / "rolling_items.json") or {}
+        rolling_items = rolling.get("items", []) if isinstance(rolling, dict) else rolling
+
+        def ids(items):
+            return [str(x.get("item_id")) for x in items
+                    if isinstance(x, dict) and x.get("item_id")]
+
+        accepted_ids = ids(accepted)
+        review_ids = ids(review)
+        translated_accepted = ids(
+            [x for x in translated
+             if isinstance(x, dict) and x.get("filter_decision") != "review"])
+        translated_review = ids(
+            [x for x in translated
+             if isinstance(x, dict) and x.get("filter_decision") == "review"])
+        rolling_ids = ids(rolling_items)
+
+        audit = record.setdefault("audit", {})
+        audit["selection"] = {
+            "edition": edition,
+            "translated": {
+                "count": len(translated),
+                "accepted_ids": translated_accepted,
+                "review_ids": translated_review,
+            },
+            "report": {
+                "accepted_ids": accepted_ids,
+                "review_ids": review_ids,
+            },
+            "rolling": {"count": len(rolling_items), "ids": rolling_ids},
+            "checks": {
+                "report_accepted_not_in_translated_or_rolling": sorted(
+                    set(accepted_ids) - set(translated_accepted) - set(rolling_ids)),
+                "report_review_not_in_translated_review": sorted(
+                    set(review_ids) - set(translated_review)),
+                "translated_accepted_not_in_report_or_rolling_count": len(
+                    set(translated_accepted) - set(accepted_ids) - set(rolling_ids)),
+            },
+        }
+    except Exception as e:  # noqa: BLE001
+        record.setdefault("audit", {}).setdefault("warnings", []).append(
+            f"collect_selection 失败: {type(e).__name__}: {e}")
+
+
+def _capture_outputs(record: dict) -> None:
+    try:
+        from .steps.report_generator import get_edition
+
+        edition = get_edition()
+        manifest_path = REPORTS_DIR / f"data_{edition}_manifest.json"
+        legacy_paths = [REPORTS_DIR / f"data_{edition}.json",
+                        REPORTS_DIR / f"data_{edition}_review.json"]
+        html_path = REPORTS_DIR / "Security_Reports.html"
+        item_files = list(REPORTS_DIR.glob(f"data_{edition}_item_*.json"))
+        cat_files = list(REPORTS_DIR.glob(f"data_{edition}_cat_*.json"))
+        audit = record.setdefault("audit", {})
+        audit["outputs"] = {
+            "edition": edition,
+            "files": _fingerprints(
+                [manifest_path, html_path]
+                + [p for p in legacy_paths if p.exists()]),
+            "manifest": _file_fingerprint(manifest_path),
+            "item_json_count": len(item_files),
+            "cat_json_count": len(cat_files),
+        }
+    except Exception as e:  # noqa: BLE001
+        record.setdefault("audit", {}).setdefault("warnings", []).append(
+            f"capture_outputs 失败: {type(e).__name__}: {e}")
+
+
 def run_step(step_num: int, name: str, fn, record: dict) -> None:
     """执行单个管道步骤。失败会抛出 PipelineAbort 中止整个运行。"""
     t0 = datetime.now()
@@ -91,16 +235,113 @@ def run_step(step_num: int, name: str, fn, record: dict) -> None:
     print()
 
 
+def run_phase(phase_key: str, name: str, fn, record: dict) -> None:
+    """执行一个逻辑阶段。阶段只是 9 个原子步骤的分组，不改变步骤顺序与产物。"""
+    t0 = datetime.now()
+    print("=" * 60)
+    print(f"[阶段] {name}")
+    print("=" * 60)
+    try:
+        fn()
+    except PipelineAbort:
+        raise
+    except Exception as e:  # noqa: BLE001 — 阶段内异常同样中止整个运行
+        raise PipelineAbort(
+            f"阶段「{name}」失败: {type(e).__name__}: {e}") from e
+    elapsed = round((datetime.now() - t0).total_seconds(), 1)
+    record.setdefault("phases", []).append({
+        "phase": phase_key, "name": name,
+        "status": "ok", "elapsed": elapsed,
+    })
+    print(f"[阶段] {name}完成 ({elapsed:.1f}s)\n")
+
+
+def _checkpoint(name: str, required: list[str], record: dict) -> None:
+    """阶段间硬检查点：确认上游产物存在且 JSON 可读。
+
+    不改变任何产物；只把“步骤函数返回了但没写出文件”的隐含错误提前暴露，
+    避免下游拿着缺文件继续跑并生成不完整报告。
+    """
+    missing = []
+    details = {}
+    for filename in required:
+        path = DATA_DIR / filename
+        if not path.exists():
+            missing.append(filename)
+            continue
+        try:
+            payload = json.loads(path.read_text(encoding="utf-8"))
+            details[filename] = len(payload) if isinstance(payload, list) else 1
+        except (OSError, ValueError) as e:
+            raise PipelineAbort(f"检查点「{name}」读取 {filename} 失败: {e}")
+    if missing:
+        raise PipelineAbort(
+            f"检查点「{name}」缺少上游产物: {', '.join(missing)}")
+    record.setdefault("audit", {}).setdefault("checkpoints", {})[name] = details
+    print(f"[检查点] {name} 通过: {details}")
+
+
+def _run_collect_phase(record: dict, skip_fetch: bool) -> None:
+    """阶段一：抓取/解析/去重/快速预筛/全文提取。"""
+    if skip_fetch:
+        print("[SKIP] 跳过抓取阶段，使用已有 raw_items.json\n")
+        if not (DATA_DIR / "raw_items.json").exists():
+            raise PipelineAbort(
+                "指定了 --skip-fetch，但 data/raw_items.json 不存在，无数据可用")
+    else:
+        from .steps.fetcher import fetch_all
+        run_step(1, "抓取 RSS 信源", lambda: asyncio.run(fetch_all()), record)
+
+    from .steps.parser import parse_all
+    run_step(2, "解析 RSS 数据", parse_all, record)
+
+    from .steps.deduplicator import run as run_dedup
+    run_step(3, "去重与过期过滤", run_dedup, record)
+
+    from .steps.keyword_filter import run_stage1
+    run_step(4, "评分过滤（阶段1：快速预筛）", run_stage1, record)
+
+    from .steps.fingerprint_dedup import run as run_fingerprint_dedup
+    from .steps.fulltext_extractor import run as run_fulltext
+
+    def _fulltext_and_dedup():
+        run_fulltext()
+        run_fingerprint_dedup()
+
+    run_step(5, "提取全文并合并正文重复", _fulltext_and_dedup, record)
+
+
+def _run_analyze_phase(record: dict) -> None:
+    """阶段二：完整评分/摘要/翻译。"""
+    from .steps.keyword_filter import run_stage2
+    run_step(6, "评分过滤（阶段2：完整评分与分类）", run_stage2, record)
+
+    from .steps.llm_processor import run as run_llm
+    run_step(7, "生成摘要", run_llm, record)
+
+    from .steps.translator import run as run_translate
+    run_step(8, "翻译非中文内容", run_translate, record)
+
+
+def _run_publish_phase(record: dict) -> None:
+    """阶段三：生成 HTML 日报。"""
+    from .steps.report_generator import generate_report
+    run_step(9, "生成 HTML 日报", generate_report, record)
+
+
 def run_pipeline(skip_fetch: bool = False) -> bool:
     """执行完整管道。成功返回 True，任一步失败返回 False（不生成报告）。"""
     ensure_dirs()
     start = datetime.now()
     record = {
+        "run_id": start.strftime("%Y%m%dT%H%M%S") + "-" + uuid.uuid4().hex[:8],
         "started_at": start.isoformat(),
         "skip_fetch": skip_fetch,
         "steps": [],
         "status": "running",
+        "audit": {"warnings": []},
     }
+    _capture_inputs(record, "start_inputs")
 
     print("=== 网络安全日报系统 ===")
     print(f"开始时间: {start.isoformat()}")
@@ -121,59 +362,37 @@ def run_pipeline(skip_fetch: bool = False) -> bool:
         return False
 
     try:
-        # Step 1: 抓取
-        if skip_fetch:
-            print("[SKIP] 跳过抓取阶段，使用已有 raw_items.json\n")
-            if not (DATA_DIR / "raw_items.json").exists():
-                raise PipelineAbort(
-                    "指定了 --skip-fetch，但 data/raw_items.json 不存在，无数据可用")
-        else:
-            from .steps.fetcher import fetch_all
-            run_step(1, "抓取 RSS 信源", lambda: asyncio.run(fetch_all()), record)
+        run_phase("collect", "采集与预处理",
+                  lambda: _run_collect_phase(record, skip_fetch), record)
+        _checkpoint("collect",
+                    ["raw_items.json", "parsed_items.json", "deduped_items.json"],
+                    record)
 
-        # Step 2: 解析
-        from .steps.parser import parse_all
-        run_step(2, "解析 RSS 数据", parse_all, record)
+        run_phase("analyze", "评分、摘要与翻译",
+                  lambda: _run_analyze_phase(record), record)
+        _checkpoint("analyze",
+                    ["classified_items.json", "enhanced_items.json",
+                     "translated_items.json"], record)
+        _capture_inputs(record, "before_report")
 
-        # Step 3: 去重（URL 规范化 + 标题相似度 + 过期过滤）
-        from .steps.deduplicator import run as run_dedup
-        run_step(3, "去重与过期过滤", run_dedup, record)
+        run_phase("publish", "生成并发布报告",
+                  lambda: _run_publish_phase(record), record)
+        _capture_inputs(record, "after_report")
+        _collect_selection(record)
+        _capture_outputs(record)
 
-        # Step 4: 评分过滤阶段1（快速预筛，<30 分提前丢弃）
-        from .steps.keyword_filter import run_stage1
-        run_step(4, "评分过滤（阶段1：快速预筛）", run_stage1, record)
+        # 报告期间输入是否被另一个进程改写（O1 排查用）
+        try:
+            before = record.get("audit", {}).get("before_report", {})
+            after = record.get("audit", {}).get("after_report", {})
+            changed = [k for k in before
+                       if k in after and before[k] != after[k]
+                       and not k.endswith("rolling_items.json")]
+            record["audit"]["input_changed_during_report"] = changed
+        except Exception:
+            pass
 
-        # Step 5: 全文提取 + 正文指纹去重（5.5 子阶段）
-        from .steps.fingerprint_dedup import run as run_fingerprint_dedup
-        from .steps.fulltext_extractor import run as run_fulltext
-
-        def _fulltext_and_dedup():
-            run_fulltext()
-            run_fingerprint_dedup()
-
-        run_step(5, "提取全文并合并正文重复", _fulltext_and_dedup, record)
-
-        # Step 6: 评分过滤阶段2（完整评分 + 分类 → classified_items.json）
-        from .steps.keyword_filter import run_stage2
-        run_step(6, "评分过滤（阶段2：完整评分与分类）", run_stage2, record)
-
-        # Step 7: 摘要生成（TextRank 抽取式）
-        from .steps.llm_processor import run as run_llm
-        run_step(7, "生成摘要", run_llm, record)
-
-        # Step 8: 翻译（非中文 → 中文）
-        from .steps.translator import run as run_translate
-        run_step(8, "翻译非中文内容", run_translate, record)
-
-        # Step 9: 生成报告
-        from .steps.report_generator import generate_report
-        run_step(9, "生成 HTML 日报", generate_report, record)
-
-        # Step 10: 移动版
-        from .steps.mobile_converter import run as run_mobile
-        run_step(10, "生成移动版页面", run_mobile, record)
-
-        # 只有报告与移动版都成功后才更新发布台账；
+        # 只有报告成功生成后才更新发布台账；
         # 台账写入失败不反过来判定日报失败（次日可能重复，但不丢内容）。
         try:
             ledger_written = _record_published_ledger()
@@ -225,12 +444,29 @@ def _record_published_ledger() -> int:
 
     edition = get_edition()
     ledger_key = week_key()
-    data_path = REPORTS_DIR / f"data_{edition}.json"
-    if not data_path.exists():
-        print(f"  [WARN] 未找到本次报告数据 {data_path.name}，跳过发布台账")
-        return 0
-    with open(data_path, encoding="utf-8") as f:
-        items = json.load(f)
+    manifest_path = REPORTS_DIR / f"data_{edition}_manifest.json"
+    if manifest_path.exists():
+        manifest = _load_json(manifest_path) or {}
+        rows = manifest.get("items") if isinstance(manifest, dict) else None
+        rows = [r for r in (rows or [])
+                if isinstance(r, dict) and r.get("decision") == "accepted"]
+        if not rows:
+            print(f"  [WARN] 报告清单为空 {manifest_path.name}，跳过发布台账")
+            return 0
+        items = []
+        for row in rows:
+            iid = str((row or {}).get("item_id") or "")
+            item_path = REPORTS_DIR / f"data_{edition}_item_{iid}.json"
+            item = _load_json(item_path) if iid else None
+            items.append(item or row)
+    else:
+        # 兼容切换前生成的旧版 all-data
+        data_path = REPORTS_DIR / f"data_{edition}.json"
+        if not data_path.exists():
+            print(f"  [WARN] 未找到本次报告数据 {manifest_path.name}，跳过发布台账")
+            return 0
+        with open(data_path, encoding="utf-8") as f:
+            items = json.load(f)
     written = record_published(items, ledger_key)
     print(f"[LEDGER] 已记录 {written} 条本次发布内容（跨日去重台账）")
     return written

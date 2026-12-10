@@ -32,7 +32,7 @@ SECRETS_PATH = CONFIG_DIR / "secrets.json"
 SETTINGS_PATH = CONFIG_DIR / "settings.json"
 SOURCES_PATH = CONFIG_DIR / "source_config.yaml"
 SCORING_CONFIG_PATH = CONFIG_DIR / "scoring_keywords.json"
-LLM_CONFIG_PATH = CONFIG_DIR / "llm_config.yaml"
+CATEGORIES_PATH = CONFIG_DIR / "categories.json"
 
 # 跨轮持久状态目录（data/ 下但**不在** INTERMEDIATE_FILES 里，开跑不会被清空）：
 # feed_cache/ 条件请求复用、published_ledger.json 跨周去重、

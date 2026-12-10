@@ -28,6 +28,26 @@ STORE_PATH = STATE_DIR / "rolling_items.json"
 
 STORE_VERSION = 1
 DEFAULT_WINDOW_DAYS = 14
+# 滚动库只保留渲染列表与详情索引所需字段；正文/长摘要由单篇 JSON 提供。
+# 旧库里的 content_html/full_body 是最大头（实测 4MB+），必须在合并时清掉。
+DROP_FIELDS = frozenset({
+    "content_html", "full_body", "html", "raw_text", "original_summary",
+    "merged_sources", "duplicate_urls", "cluster_sources", "extract_strategy",
+})
+
+
+def _display_item(item: dict) -> dict:
+    """复制一份展示用条目，并补齐 data_edition（单篇 JSON 所在版本）。"""
+    out = {k: v for k, v in item.items() if k not in DROP_FIELDS}
+    # 列表摘要最多 800 字；超长 RSS 摘要不必留在滚动库里
+    if isinstance(out.get("summary"), str) and len(out["summary"]) > 800:
+        out["summary"] = out["summary"][:800]
+    if not out.get("data_edition"):
+        # 旧库没有该字段：单篇 JSON 当年按 first_seen 当天落盘，可据此回推。
+        seen = str(out.get("first_seen") or "")[:10]
+        if seen:
+            out["data_edition"] = seen
+    return out
 # 安全上限：窗口天数 × 每天上限之外再兜一层，防止异常数据把文件撑大
 MAX_STORE_ITEMS = 3000
 
@@ -119,7 +139,7 @@ def merge_items(previous: list[dict], new_items: list[dict],
             continue
         if key not in merged:
             order.append(key)
-        merged[key] = item
+        merged[key] = _display_item(item)
 
     added = 0
     refreshed = 0
@@ -130,13 +150,15 @@ def merge_items(previous: list[dict], new_items: list[dict],
         if not key:
             continue
         old = merged.get(key)
-        snapshot = dict(item)
+        snapshot = _display_item(item)
         if old:
-            # 保留最早进入窗口的时间；其余字段以新快照为准
+            # 保留最早进入窗口的时间与单篇 JSON 所在版本；其余字段以新快照为准
             snapshot["first_seen"] = old.get("first_seen") or day
+            snapshot["data_edition"] = old.get("data_edition") or snapshot.get("data_edition")
             refreshed += 1
         else:
             snapshot["first_seen"] = snapshot.get("first_seen") or day
+            snapshot["data_edition"] = snapshot.get("data_edition") or day
             added += 1
             order.append(key)
         snapshot["last_seen"] = day

@@ -7,7 +7,7 @@
 # 职责（单一入口，失败即停手，绝不半更新线上页面）：
 #   1. 跑完整管道（venv/bin/python app.py --run），非 0 退出码 = 失败
 #   2. 成功后原子替换稳定链接（桌面 / 移动）
-#   3. 归档当日快照 cybersec_daily_<YYYYMMDD>.html（+ _mobile）
+#   3. 归档当日快照 cybersec_daily_<YYYYMMDD>.html
 #   4. 清理超过保留期的存量（reports 数据/图片 + 归档页），不备份
 #   5. 输出一行摘要给微信推送
 #
@@ -54,18 +54,12 @@ echo "[2/4] 发布稳定链接 ..."
 mkdir -p "$STABLE_DIR"
 publish "$PROJECT_ROOT/reports/Security_Reports.html" \
         "$STABLE_DIR/cybersec_report.html" \
-    || { echo "❌ 桌面版发布失败，保留线上旧版"; exit 1; }
-publish "$PROJECT_ROOT/reports/Security_Reports_mobile.html" \
-        "$STABLE_DIR/cybersec_report_mobile.html" \
-    || { echo "❌ 移动版发布失败，保留线上旧版"; exit 1; }
+    || { echo "❌ 报告发布失败，保留线上旧版"; exit 1; }
 
 echo "[3/4] 归档当日快照 ..."
 publish "$PROJECT_ROOT/reports/Security_Reports.html" \
         "$ARCHIVE_DIR/cybersec_daily_${SLUG}.html" \
-    || { echo "❌ 桌面版归档失败"; exit 1; }
-publish "$PROJECT_ROOT/reports/Security_Reports_mobile.html" \
-        "$ARCHIVE_DIR/cybersec_daily_${SLUG}_mobile.html" \
-    || { echo "❌ 移动版归档失败"; exit 1; }
+    || { echo "❌ 报告归档失败"; exit 1; }
 
 echo "[4/4] 清理超过 ${RETENTION_DAYS} 天的存量 ..."
 "$PY" app.py retention --days "$RETENTION_DAYS" >>"$LOG" 2>&1 \
@@ -74,12 +68,12 @@ echo "[4/4] 清理超过 ${RETENTION_DAYS} 天的存量 ..."
 find "$ARCHIVE_DIR" -maxdepth 1 -type f -name 'cybersec_daily_*.html' \
     -mtime +"$RETENTION_DAYS" -delete 2>/dev/null
 
-# 摘要：条目数取当日数据文件，取不到就留空
+# 摘要：条目数取当日 manifest，取不到就留空
 COUNT="$("$PY" - "$EDITION" <<'PYEOF' 2>/dev/null
 import json, sys
 try:
-    with open(f"reports/data_{sys.argv[1]}.json", encoding="utf-8") as f:
-        print(len(json.load(f)))
+    with open(f"reports/data_{sys.argv[1]}_manifest.json", encoding="utf-8") as f:
+        print(json.load(f).get("counts", {}).get("items", "?"))
 except Exception:
     print("?")
 PYEOF

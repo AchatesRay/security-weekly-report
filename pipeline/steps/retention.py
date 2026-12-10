@@ -130,6 +130,11 @@ def collect_plan(days: int = DEFAULT_RETENTION_DAYS,
         if isinstance(items, list):
             keep_ids.update(str(i.get("item_id")) for i in items
                             if isinstance(i, dict) and i.get("item_id"))
+        elif isinstance(items, dict):
+            # data_<edition>_manifest.json：items 是轻量行，仍带 item_id
+            for row in items.get("items") or []:
+                if isinstance(row, dict) and row.get("item_id"):
+                    keep_ids.add(str(row["item_id"]))
 
     drop_img_dirs: list[Path] = []
     keep_img_dirs: list[Path] = []

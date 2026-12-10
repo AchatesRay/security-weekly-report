@@ -44,8 +44,3 @@ tzlocal==5.4.5
 # 代码按 3.0.x 的 TextTranslate 接口编写，故保持在 3.0.x 区间内。
 # 未锁到具体小版本：3.0.x 发版极为频繁，具体版本按部署环境取该区间最新即可。
 tencentcloud-sdk-python>=3.0.0,<3.1
-
-# ── 可选（未启用）──
-# LLM 摘要功能默认关闭，仅在 config/llm_config.yaml 中 enabled: true 时才需要：
-# openai>=1.0.0
-# anthropic>=0.30.0

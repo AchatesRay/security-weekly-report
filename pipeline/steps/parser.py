@@ -455,8 +455,19 @@ def parse_all() -> list[dict]:
 
     all_items = []
     for source in raw_sources:
-        if source["error"] or not source["xml_text"]:
+        xml_text = source.get("xml_text") or ""
+        if not xml_text:
+            # 2026-12-10 起 raw_items 只存元数据，正文 XML 在 feed_cache；
+            # 旧版 raw_items 仍带 xml_text，优先用旧字段。
+            try:
+                from .fetcher import _read_feed_cache
+                xml_text = _read_feed_cache(source.get("source_name", ""))
+            except Exception:
+                xml_text = ""
+        if source.get("error") or not xml_text:
             continue
+        source = dict(source)
+        source["xml_text"] = xml_text
 
         source_type = source.get("type", "rss")
 

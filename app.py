@@ -20,7 +20,8 @@ def main():
     if len(sys.argv) < 2:
         print("用法:")
         print("  python app.py --run [--skip-fetch]   # 运行完整管道")
-        print("  python app.py server [port]           # 启动管理后台")
+        print("  python app.py server [port]           # 启动本机管理后台（含配置/管道）")
+        print("  python app.py api [port]              # 启动公网收藏/标注 API（默认 8093）")
         print("  python app.py retention [--dry-run]   # 清理超过保留期的报告产物")
         return
 
@@ -45,6 +46,16 @@ def main():
         subprocess.Popen(args)
         print(f"[SERVER] 服务器已启动，访问 http://localhost:{port}")
 
+    elif cmd == "api":
+        server_script = PROJECT_DIR / "server" / "api_server.py"
+        port = sys.argv[2] if len(sys.argv) > 2 else "8093"
+        args = [sys.executable, str(server_script), "--project-dir", str(PROJECT_DIR)]
+        if len(sys.argv) > 2:
+            args.append(sys.argv[2])
+        print(f"[SERVER] 启动收藏/标注 API 服务 (端口 {port})")
+        subprocess.Popen(args)
+        print(f"[SERVER] 服务已启动，监听 127.0.0.1:{port}")
+
     elif cmd == "retention":
         sys.path.insert(0, str(PROJECT_DIR))
         from pipeline.steps.retention import main as retention_main
@@ -55,6 +66,7 @@ def main():
         print(f"未知命令: {cmd}")
         print("用法: python app.py --run [--skip-fetch]")
         print("      python app.py server [port]")
+        print("      python app.py api [port]")
         print("      python app.py retention [--dry-run] [--days N]")
 
 

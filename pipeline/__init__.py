@@ -1,6 +1,6 @@
 """网络安全日报系统 — 数据处理管道
 
-10 步流水线（括号内为该步骤的独立产物文件）：
+9 步流水线（括号内为该步骤的独立产物文件）：
 
   1.  fetcher             RSS/API 信源并发抓取                  -> data/raw_items.json
   2.  parser              解析为统一数据结构（时间归一到 UTC）    -> data/parsed_items.json
@@ -12,8 +12,7 @@
   6.  keyword_filter stg2 完整评分 + 分类 + 内容类型             -> data/classified_items.json
   7.  llm_processor       TextRank 抽取式摘要                    -> data/enhanced_items.json
   8.  translator          非中文内容 → 中文（腾讯云 TMT）          -> data/translated_items.json
-  9.  report_generator    Jinja2 渲染 HTML 报告（桌面版）         -> reports/Security_Reports.html
- 10.  mobile_converter    桌面 → 移动版（剥离详情，按需加载）      -> reports/Security_Reports_mobile.html
+  9.  report_generator    Jinja2 渲染单份响应式 HTML 报告         -> reports/Security_Reports.html
 
 评分阈值（config/scoring_keywords.json 的 thresholds）：≥80 收录，50-79 待复核，<50 丢弃；
 阶段1 预筛 <30 提前丢弃。阶段1 与阶段2 使用同一套评分口径，分值可直接比较。
@@ -35,7 +34,6 @@ from .steps.deduplicator import run as deduplicate
 from .steps.translator import run as translate
 from .steps.llm_processor import run as enhance
 from .steps.report_generator import generate_report
-from .steps.mobile_converter import run as convert_mobile
 
 __all__ = [
     "atomic_write", "precompress", "load_secrets",
@@ -47,6 +45,5 @@ __all__ = [
     "translate",
     "enhance",
     "generate_report",
-    "convert_mobile",
     "run_pipeline",
 ]

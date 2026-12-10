@@ -1,10 +1,10 @@
 # SecurityInfo — 网络安全态势日报系统
 
-从 156 个信源（当前启用 121 个；安全媒体、厂商、CERT、政府机构、AI 厂商等）自动抓取网络安全资讯，经 10 步流水线处理评分后，**每天早上 08:00** 生成 HTML 日报（桌面端 + 移动端自适应）。日报采用**近 14 天滚动窗口**：每天把新收录条目并入累加库，首页最多展示 120 条；超过 14 天的数据直接删除、不备份，收藏夹永久保留。
+从 156 个信源记录（主配置 112 个：56 个每日抓取 + 52 个每周观察 + 4 个长期失败停用；另 44 个历史停用源归档；覆盖安全媒体、厂商、CERT、政府机构、AI 厂商等）自动抓取网络安全资讯，经 9 步流水线处理评分后，**每天早上 08:00** 生成一份响应式 HTML 日报（桌面/移动自适应）。日报采用**近 14 天滚动窗口**：每天把新收录条目并入累加库，首页最多展示 120 条；超过 14 天的数据直接删除、不备份，收藏夹永久保留。
 
 ## 功能特性
 
-- **156 个信源（启用 121）** — RSS、API、HTTP 爬虫三种采集方式，覆盖国内外主流安全情报源
+- **156 个信源记录（每日 56 + 每周观察 52 + 停用 4 + 归档 44）** — RSS、API、HTTP 爬虫三种采集方式；零发布源不删除，转为每周观察
 - **两阶段评分过滤** — 先快速筛掉无关内容，再完整评分分类，确保报告质量
 - **主题分类导航** — 顶部筛选条按 6 个主题分类（①AI/LLM 安全、②威胁情报与攻防对抗、③漏洞态势与供应链安全、④政策法规与标准框架、⑤产业动态与技术趋势、⑥数据安全与隐私保护）导航，报告按相关性从高到低排列；⑦ 产业与商业动态仍参与评分与后台「待复核」，但主题权重只有 0.15，不上报告页（`HIDDEN_REPORT_CATEGORIES`）
 - **AI 摘要生成** — 抽取式摘要（先洗掉网页噪声，再摘取最值得看的**一整段连续内容**，按句边界收尾），无需外部 API；长度可按分类分档，并标注「自动提炼 / 原文节选」
@@ -12,7 +12,7 @@
 - **双栏阅读工作台** — 桌面左索引右常驻正文；移动端单栏列表 + 全屏阅读层，底部固定「收藏 / 标记 / 返回」，系统返回键可关闭详情；正文末尾唯一的「阅读原文」入口在新标签页打开原站全文，原页阅读位置不受影响；服务端根据 UA 自动切换版本；列表行显示发布日期（`M.D`），当日新增条目带 `new` 标记
 - **管理后台** — Web 界面管理信源、评分关键词、分类排序、管道启停
 - **文章收藏** — 详情页一键收藏，自动生成标签（分类 / CVE / 领域词 / 关键词），收藏内容以完整快照独立存放，可在「我的收藏」页搜索、筛选、改标签、写备注、删除与导出
-- **预压缩** — HTML 和数据文件自动 gzip 预压缩，减少传输体积
+- **预压缩** — 报告 HTML 与 manifest 自动 gzip 预压缩；单篇 JSON 交给传输层压缩
 - **日更 + 14 天滚动窗口** — 新条目按天累加，`first_seen` 落在窗口内的条目持续展示；`python app.py retention` 清理超期数据（不备份，`data/favorites/` 不受影响）
 
 ## 快速开始
@@ -29,13 +29,17 @@ cp .env.example .env
 # 3. 完整运行（抓取 + 处理 + 生成报告）
 python app.py --run
 
-# 4. 启动管理后台（默认 8090 端口）
+# 4. 本机管理后台（默认 8090 端口；含配置/管道/报告）
 python app.py server 8090
 #    日报：http://localhost:8090/
 #    我的收藏：http://localhost:8090/bookmarks
 
-# 直接启动并仅监听回环地址（置于 Caddy/Nginx 反向代理后时使用）
+# 5. 公网收藏/标注 API（默认 8093；不含配置、管道与报告静态文件）
+python app.py api 8093
+
+# 直接启动（置于 Caddy/Nginx 反向代理后时使用）
 python server/config_server.py --project-dir . --host 127.0.0.1 8090
+python server/api_server.py --project-dir . --host 127.0.0.1 8093
 ```
 
 ### 其他命令
@@ -43,6 +47,11 @@ python server/config_server.py --project-dir . --host 127.0.0.1 8090
 ```bash
 # 跳过抓取，用已有数据重新生成（调试时常用）
 python app.py --run --skip-fetch
+
+# 本机配置 CLI（不依赖网页后台）
+python server/config_cli.py check                 # 校验全部配置
+python server/config_cli.py sources               # 列出信源与每日/每周状态
+python server/config_cli.py source "Krebs on Security" --schedule daily
 
 # 管理脚本
 ./scripts/server.sh start   # 后台启动
@@ -71,18 +80,17 @@ SecurityInfo/
 │
 ├── pipeline/                     # 核心数据管道
 │   ├── __init__.py               # 模块导出，暴露所有步骤的入口函数
-│   ├── orchestrator.py           # 管道编排器：串联 10 步，错误收集，评分周对比
-│   ├── steps/                    # 10 个步骤模块
+│   ├── orchestrator.py           # 管道编排器：3 段（采集/分析/发布）+ 2 检查点，内部仍为 9 步
+│   ├── steps/                    # 9 个步骤模块
 │   │   ├── fetcher.py            # [步骤1] 并发 RSS/API/Scraper 信源抓取
 │   │   ├── parser.py             # [步骤2] XML/HTML 解析为统一数据结构
 │   │   ├── deduplicator.py       # [步骤3] URL 精确去重 + 标题模糊去重
 │   │   ├── keyword_filter.py     # [步骤4+6] 两阶段评分过滤（调用 scorer）
 │   │   ├── scorer.py             # 评分引擎：词级加权 + 位置加成 + 组合校验
 │   │   ├── fulltext_extractor.py # [步骤5] 短摘要文章原文抓取 + 正文清洗（BS4 解析）
-│   │   ├── llm_processor.py      # [步骤7] 摘要（清洗噪声 + 最优连续窗口抽取；LLM 分支预留）
+│   │   ├── llm_processor.py      # [步骤7] 摘要（清洗噪声 + 最优连续窗口抽取）
 │   │   ├── translator.py         # [步骤8] 非中文标题与摘要→中文（腾讯云 TMT）
-│   │   ├── report_generator.py   # [步骤9] Jinja2 HTML 报告生成（窗口级排版）
-│   │   ├── mobile_converter.py   # [步骤10] 桌面→移动端转换
+│   │   ├── report_generator.py   # [步骤9] Jinja2 单份响应式 HTML 报告生成（窗口级排版）
 │   │   ├── rolling_store.py      # 滚动条目库（跨天累加，data/state/rolling_items.json）
 │   │   └── retention.py          # 保留期清理（默认 14 天，不备份）
 │   ├── utils/                    # 工具函数
@@ -92,17 +100,20 @@ SecurityInfo/
 │       ├── mobile.css            # 旧版移动端样式，仅供回滚参考
 │       └── mobile.js             # 旧版移动端交互，不再注入报告
 │
-├── server/                       # 管理后台
-│   ├── config_server.py          # REST API + 静态文件服务（SimpleHTTPRequestHandler）
+├── server/                       # 后台与公网 API
+│   ├── config_server.py          # 本机管理后台（配置/管道/报告，默认 8090）
+│   ├── api_server.py             # 公网收藏/标注 API（只有 /bookmarks 与两类 API，默认 8093）
+│   ├── config_cli.py             # 本机配置 CLI（check / sources / source）
 │   ├── config.html               # 管理后台 Web 界面
 │   ├── favorites.py              # 收藏存储、自动标签、图片快照与导出（不依赖 HTTP）
 │   └── bookmarks.html            # 「我的收藏」页面
 │
 ├── config/                       # 配置文件（全部位于此目录，平铺管理）
-│   ├── source_config.yaml        # 信源配置（156 个信源、启用 121 个；含 RSS/API/Scraper 三种类型）
+│   ├── source_config.yaml        # 主信源配置（112 个：每日 56 + 每周观察 52 + 停用 4）
+│   ├── sources_retired.yaml      # 历史停用源归档（44 个，仅作记录、不抓取）
+│   ├── categories.json           # 主题分类唯一正本（名称/前缀/短名/颜色/是否上报告页）
 │   ├── scoring_keywords.json     # 评分关键词（强/中/弱三级 + 分类 + 内容类型）
 │   ├── keywords.json             # 历史遗留，当前代码未读取（保留备查）
-│   ├── llm_config.yaml           # LLM 摘要配置（抽取式/API 模式切换）
 │   ├── settings.json             # 管理后台全局设置
 │   ├── favorite_tags.json        # 收藏自动标签规则（分类短名 / 领域词表 / 泛词黑名单）
 │   └── secrets.json              # API 密钥（gitignored，建议改用 .env）
@@ -116,11 +127,10 @@ SecurityInfo/
 │   └── summary_quality_report.py # 摘要质量体检 / 改动前后回归对比
 │
 ├── reports/                      # 生成的周报（gitignored）
-│   ├── Security_Reports.html     # 桌面端完整日报
-│   ├── Security_Reports_mobile.html  # 移动端轻量版
-│   ├── Security_Reports.html.gz      # 预压缩版本
-│   ├── Security_Reports_mobile.html.gz
-│   └── data_2026-11-11*.json     # 按版本/分类/单篇拆分的详情数据（移动端按需加载）
+│   ├── Security_Reports.html     # 单份响应式日报（桌面/移动自适应）
+│   ├── Security_Reports.html.gz  # 预压缩版本
+│   ├── data_<edition>_manifest.json  # 轻量报告清单（id/标题/分类/来源/决策/哈希）
+│   └── data_<edition>_item_*.json    # 单篇正文，前端按需加载
 │
 ├── data/                         # 管道中间数据（gitignored）
 │   ├── raw_items.json            # 原始抓取结果
@@ -144,25 +154,24 @@ SecurityInfo/
 
 ---
 
-## 10 步流水线详解
+## 9 步流水线详解
 
-管道由 `pipeline/orchestrator.py` 统一编排。**任一步骤失败都会中止整个运行，且不会生成报告**（保留上一版报告），并以非零退出码结束；开跑前会清空全部中间产物，因此不存在“用上一轮旧数据重发报告”的情况。每次运行的步骤状态记录在 `data/pipeline_run.json`。步骤 9 会先把本轮收录条目并入滚动库，再按 `report.rolling` 窗口裁剪后渲染。
+管道由 `pipeline/orchestrator.py` 统一编排，逻辑上分 **3 段 + 2 个硬检查点**：采集与预处理（步骤 1–5）→ 检查点 `collect` → 评分、摘要与翻译（步骤 6–8）→ 检查点 `analyze` → 生成并发布报告（步骤 9）。检查点只校验上游文件存在且 JSON 可读，不改变产物；**任一步骤或检查点失败都会中止整个运行，且不会生成报告**（保留上一版报告），并以非零退出码结束。开跑前会清空全部中间产物，因此不存在“用上一轮旧数据重发报告”的情况。每次运行的阶段、步骤与检查点状态记录在 `data/pipeline_run.json`。步骤 9 会先把本轮收录条目并入滚动库，再按 `report.rolling` 窗口裁剪后渲染。
 
 | # | 模块 | 输入 | 输出 | 职责 | 失败处理 |
 |---|------|------|------|------|------|
-| 1 | fetcher | 156 个信源配置 | `raw_items.json` | 并发抓取 RSS/API/Scraper 信源，API 密钥按平台下发，信源健康监测；支持 ETag/Last-Modified/304、同主机限速与 Retry-After、按源覆盖超时；304 时复用 `data/state/feed_cache/` 上次 XML | 单信源失败不阻断；连续失败进入指数退避重试 |
-| 2 | parser | `raw_items.json` | `parsed_items.json` | XML→统一 dict，HTML 去标签，时间统一归一到 UTC | 中止 |
+| 1 | fetcher | 112 个主配置（56 每日 + 52 每周观察） | `raw_items.json` | 并发抓取 RSS/API/Scraper 信源，API 密钥按平台下发，信源健康监测；支持 ETag/Last-Modified/304、同主机限速与 Retry-After、按源覆盖超时；**成功响应 XML 写入 `data/state/feed_cache/`，raw_items 只留源级元数据**；304 时复用缓存 | 单信源失败不阻断；连续失败进入指数退避重试 |
+| 2 | parser | `raw_items.json` + `data/state/feed_cache/` | `parsed_items.json` | XML→统一 dict，HTML 去标签，时间统一归一到 UTC；`xml_text` 为空时按源名从 `feed_cache` 读取（兼容旧版 raw_items） | 中止 |
 | 3 | deduplicator | `parsed_items.json` | `deduped_items.json` | URL 规范化去重（剥追踪参数）+ rapidfuzz 标题相似去重（阈值 75%），过期过滤（>7 天） | 中止 |
 | 4 | keyword\_filter (stage1) | `deduped_items.json` | `parsed_items.json` | 标题+前200字快速评分，**<30 分提前丢弃**，减少全文抓取量 | 中止 |
 | 5 | fulltext\_extractor | `parsed_items.json` | `parsed_items.json`(原地增强) | 摘要 <300 字的文章抓取全文（并发 8，上限 20000 字），**含 SSRF 防护**；正文清洗为**先定位正文容器、再删模板**（删除时跳过正文容器及其祖先），只在块级标签边界换行以免把句子切碎；自研结果明显偏短时用 trafilatura 做**第二意见**（≥300 字、≥自研 1.5 倍才采用）；**同时产出白名单净化后的结构化正文 `content_html`**（供详情页渲染，图片在报告阶段本地化）；随后执行 **5.5 正文指纹去重 + 跨周台账过滤**（SimHash，Hamming≤3，72h 窗） | 中止（单条失败仅记录状态） |
 | 6 | keyword\_filter (stage2) | `parsed_items.json` | `classified_items.json` | 完整评分 + 领域分类 + 内容类型。**≥80 收录，50-79 待复核，<50 丢弃** | 中止 |
 | 7 | llm\_processor | `classified_items.json` | `enhanced_items.json` | 抽取式摘要：先洗掉网页噪声（导航/署名/分享/日期/聚合壳），再摘取**最值得看的连续一段**，按句边界收尾；长度按分类分档（`summary` 段），结果附来源标记 `ai_summary_kind` | 中止 |
 | 8 | translator | `enhanced_items.json` | `translated_items.json` | 腾讯云 TMT，把**非中文的标题与摘要**翻译为中文；**正文不翻译**（范围见 settings 的 `translate.fields`）；**只翻最终上屏条目**且译文落盘缓存（`data/state/translate_cache.json`），额度用完立即停止并标记 | 中止（无密钥时跳过并记录状态） |
-| 9 | report\_generator | `translated_items.json` | `Security_Reports.html` + 分类 JSON + 单篇正文 JSON | Jinja2 渲染 HTML；为每条正文生成单篇 `data_<edition>_item_<item_id>.json`；**渲染成功后才写数据文件**，避免数据与页面不一致 | 中止（保留上一版报告） |
-| 10 | mobile\_converter | `Security_Reports.html` | `Security_Reports_mobile.html` | 按模板标记移除桌面详情面板；新版模板自带响应式样式与移动阅读层，不再注入旧 mobile.css/js | 中止（保留上一版报告） |
+| 9 | report\_generator | `translated_items.json` | `Security_Reports.html` + 报告清单 + 单篇正文 JSON | Jinja2 渲染**单份响应式 HTML**；只为**今天新增/待复核**条目生成单篇 `data_<edition>_item_<item_id>.json`（窗口内旧条目按其 `data_edition` 定位原文件，不重复重写），并写一份轻量 `data_<edition>_manifest.json`（id/标题/分类/来源/决策/正文哈希）；默认停写 all/review/cat 三族；**渲染成功后才写数据文件** | 中止（保留上一版报告） |
 
 > **跨周发布台账**：第 5 步的指纹去重只处理本轮内容；`data/state/published_ledger.json`
-> 记录报告与移动版都成功生成后的已发布条目，下一周自动过滤同一 URL/同一正文的重复稿。
+> 记录报告成功生成后的已发布条目，下一周自动过滤同一 URL/同一正文的重复稿。
 > 台账是持久状态，不在 `INTERMEDIATE_FILES` 清理名单里；同周重跑不会拦截（否则重跑会清空本周内容）。
 
 ### 评分机制
@@ -201,7 +210,7 @@ SecurityInfo/
   `standalone_score: false`：仍参与分类，但不再单独计分，避免厂商稿靠产品名词堆到收录线。
 - 标题以 `Introducing/发布/推出/上线/Marketplace` 开头且深度不足的发布稿，相关性封顶 45，
   不会仅凭产品名词进入收录。
-- 报告按相关性从高到低排序；顶部筛选条按 7 个**主题分类**导航，正文按单篇 JSON 按需加载（分类 JSON 兜底旧页面）。
+- 报告按相关性从高到低排序；顶部筛选条按 6 个**报告页主题分类**导航（⑦ 商业动态隐藏），正文按单篇 JSON 按需加载（分类 JSON 仅在过渡期作旧页面兜底）。
   单信源每周最多 3 条，同一系列每周最多 1 条。
 
 #### 两个分数：门槛分与证据强度
@@ -290,11 +299,33 @@ python scripts/scoring_golden_test.py --update   # 仅在人工确认后重写�
 
 评分关键词配置位于 `config/scoring_keywords.json`。
 
+#### 分类与报告产物回归（阶段 0 安全网）
+
+改分类器、报告生成或数据层前先跑：
+
+```powershell
+python scripts/classification_regression.py      # 50 条冻结人工标注，44/50=88% 为基线
+python scripts/summary_regression.py             # 75 条摘要冻结样本，逐条比对 ai_summary/kind
+python -m unittest tests.test_report_diff tests.test_fetcher_schedule `
+  tests.test_config_sources_form tests.test_api_server tests.test_config_cli -v
+python scripts/report_diff.py write --reports reports --out after.json
+python scripts/report_diff.py compare `
+  --old tests/fixtures/replay_2026-12-10_manifest.json `
+  --new after.json
+```
+
+对比的是上屏/待复核集合、每条标题/分类/来源/分数/摘要/正文文字、页面内嵌数据与
+产物族清单；默认忽略图片标签差异（图片受网络影响），产物数量变化只告警。
+完整运行快照可用 `scripts/freeze_snapshot.py` 冻结，用 `scripts/replay_report.py`
+在隔离目录确定性重放。每次运行还会在 `data/pipeline_run.json` 写 `audit` 段
+（运行 ID、输入哈希、报告期间输入是否变化、入选/滚动/待复核 ID 对账）。细节与
+阶段 1 准入条件见 [架构精简阶段 0](docs/architecture-slimming-phase0.md)。
+
 ---
 
-## 移动端适配
+## 响应式与移动阅读
 
-新版桌面/移动共用一套双栏工作台结构，手机端自动切换为单栏列表 + 全屏阅读层：
+报告只有一份 HTML：桌面端为双栏工作台，窄屏（≤960px）由 CSS 隐藏详情栏并切换为单栏列表 + 全屏阅读层：
 
 ```
 移动端不再保留独立的「安全简报」顶栏；分类筛选条吸顶，列表下滑时固定在屏幕最顶端。
@@ -307,11 +338,13 @@ python scripts/scoring_golden_test.py --update   # 仅在人工确认后重写�
 ```
 
 核心技术细节：
-- **服务端 UA 检测**：`config_server.py` 根据 `User-Agent` 自动返回对应版本
-- **按需加载**：列表只内联标题/摘要等短字段，正文在选中后通过 `fetch('/reports/data_<week>_item_<id>.json')` 动态加载（单篇约 20KB）；分类 JSON 保留作旧页面兜底
+- **单一文件**：不再生成 `Security_Reports_mobile.html`，也无 UA 分流；旧 `_mobile.html` 链接在后台会 302 到同一份报告
+- **按需加载**：列表只内联标题/摘要等短字段，正文在选中后通过 `fetch('/reports/data_<item.ed>_item_<id>.json')` 动态加载（单篇约 20KB，`item.ed` 是该条单篇文件所在日期版本）；旧归档页里的分类 JSON 仍可作缓存兜底
 - **列表日期与 `new` 标记**：移动端列表行尾显示 `M.D` 日期（如 `11.21`，与桌面同一列）；当日新增条目（`first_seen` 等于报告日）在来源名前显示 `new` 徽标，桌面版一致；该标记由 `report_generator.build_brief_items()` 渲染时派生，不写入滚动库
-- **单篇文件拆分**：`report_generator.py` 为每条正文单独生成 `data_<edition>_item_<item_id>.json`，避免首次打开一篇文章就整包下载分类数据（最大一类约 2MB）
-- **预压缩**：HTML 与整份/分类数据文件生成 `.gz` 版本；单篇文件不生成 `.gz`，由 Caddy 在传输层压缩
+- **单篇文件拆分**：`report_generator.py` 只给当天新增/待复核条目写 `data_<edition>_item_<item_id>.json`，窗口内旧条目沿用各自版本的文件（`item.ed`），不每天重写 140 份正文；另写一份轻量 manifest 供保留期与运行审计核对条目集合
+- **预压缩**：HTML 与 manifest 生成 `.gz` 版本；单篇文件不生成 `.gz`，由 Caddy 在传输层压缩
+- **7 天过渡开关**：旧浏览器缓存页可能仍按分类 JSON 懒加载；需要兜底时在 `.env` 设 `REPORT_LEGACY_DATA=1`，会额外写 all/review/cat。过渡期结束（建议 7 天）后删除该分支与模板里的 `_loadCatDetail` 兜底
+- **滚动库瘦身**：`data/state/rolling_items.json` 只存展示字段，`content_html` / `full_body` 等大字段不再入库；正文仍由单篇 JSON 提供
 
 ---
 
@@ -375,6 +408,7 @@ python scripts/scoring_golden_test.py --update   # 仅在人工确认后重写�
   type: rss                          # rss / api / scraper
   language: zh                       # en / zh / fr / hr ...（仅作标记，翻译按内容判断）
   enabled: true                      # 是否启用
+  schedule: weekly                   # 可选；weekly = 观察名单，距上次成功满 7 天才再抓
   note: "备注"                        # 可选备注
   ssl_verify: false                  # 可选，关闭 TLS 证书校验（有中间人风险，慎用）
   timeout: 60                        # 可选，单源请求超时秒数（默认 30，上限 300）；
@@ -400,6 +434,11 @@ python scripts/scoring_golden_test.py --update   # 仅在人工确认后重写�
     link_base: "https://example.com"
 ```
 
+> **信源归档与观察名单**：44 个历史停用源已整块移到
+> `config/sources_retired.yaml`（保留原文与启用注释，不参与抓取，不要删除）。
+> 30 天台账零发布的源保留在主配置，加 `schedule: weekly` 后距上次成功满 7 天才抓；
+> NIST/MS-ISAC/MSRC/SANS 四个高权威源仍每日抓取，4 个长期失败源改为 `enabled: false` 留档。
+>
 > `date_selector` 取到的是相对时间（「20 小时前」「2 天前」「刚刚」）时，
 > `pipeline/utils/scraper.py` 会先转成 ISO 时间再交给下游；转不了的文本原样传递，
 > 由日期归一环节置空（不丢条目）。
@@ -415,13 +454,29 @@ python scripts/scoring_golden_test.py --update   # 仅在人工确认后重写�
 
 ### 设置 (`config/settings.json`)
 
-只保存非敏感项：去重阈值与天数、翻译超时与**翻译范围**、分类顺序、日更滚动窗口（`report.rolling`）与保留期。
+只保存非敏感项：去重阈值与天数、翻译超时与**翻译范围**、摘要长度分档、日更滚动窗口（`report.rolling`）与保留期。**分类定义已拆到独立正本 `config/categories.json`，不再写在这里。**
 
 > **密钥一律不写入此文件。** 腾讯云密钥只从环境变量
 > `TMT_SECRET_ID` / `TMT_SECRET_KEY`（兼容旧名 `TENCENT_SECRET_ID` /
 > `TENCENT_SECRET_KEY`）或 `config/secrets.json` 读取；管理后台的翻译页
 > 也不再提供密钥输入框。后台保存设置时会按白名单裁剪字段，未声明的键
 > （含历史上的 `tencent_secret_*`）会被直接丢弃。
+
+### 主题分类 (`config/categories.json`)
+
+分类的**唯一正本**，评分、报告、后台排序都从这里派生：
+
+| 字段 | 说明 |
+|---|---|
+| `name` | 完整分类名，**含序号前缀**（如 `① AI/LLM 安全`），评分结果与后台表单按它匹配 |
+| `prefix` | 报告/后台展示用序号，`未分类` 为空 |
+| `short` | 短名（数组、筛选条、收藏标签） |
+| `color` | 前端主题色 |
+| `report_visible` | 是否出现在报告页与筛选条；`⑦ 产业与商业动态` 为 `false`，仍参与评分、只在后台「待复核」可见 |
+| `description` | 分类口径说明，供运营与后台展示 |
+
+新增/重命名分类时同步改这一处；`settings.json` 的 `category_order` 与
+`scoring_keywords.json` 的 `categories` 已删除，不要再加回去。
 
 ### 翻译范围 (`config/settings.json` 的 `translate.fields`)
 
@@ -527,16 +582,6 @@ python scripts/scoring_golden_test.py --update   # 仅在人工确认后重写�
     "short_categories": ["④ 政策法规与标准框架", "⑤ 产业动态与技术趋势"],
     "min_chars": 80                // 低于此长度视为无效，退化为「原文节选」
   },
-  "category_order": [
-    "① AI/LLM 安全",
-    "② 威胁情报与攻防对抗",
-    "③ 漏洞态势与供应链安全",
-    "④ 政策法规与标准框架",
-    "⑤ 产业动态与技术趋势",
-    "⑥ 数据安全与隐私保护",
-    // ⑦ 产业与商业动态不上报告页（主题权重 0.15，仅后台/待复核可见）
-    "未分类"
-  ],
   "report": {
     "rolling": {
       "enabled": true,                // 日更滚动累加总开关
@@ -614,7 +659,7 @@ python scripts/scoring_golden_test.py --update   # 仅在人工确认后重写�
 |---|---|---|
 | `max_chars` | 一般分类的摘要长度上限（字） | 100-2000 |
 | `short_max_chars` | `short_categories` 里分类用的上限 | 100-2000 |
-| `short_categories` | 使用短档位的分类名（需与 `category_order` 里的写法一致） | 字符串数组 |
+| `short_categories` | 使用短档位的分类名（需与 `config/categories.json` 的 `name` 一致，含序号前缀） | 字符串数组 |
 | `min_chars` | 低于此长度的摘要视为无效，退化为「原文节选」 | 20-500 |
 
 > 该项没有后台界面控件，直接改 `config/settings.json`；后台保存设置时会**原样保留**
@@ -688,25 +733,6 @@ python scripts/summary_quality_report.py 改前.json 改后.json   # 对比（�
 
 输出半句截断率、网页噪声率、英文句子粘连处数、摘要与正文栏重复率、长度分布与来源标记分布。
 
-### LLM 配置 (`config/llm_config.yaml`)
-
-```yaml
-enabled: false            # 是否启用外部 LLM 摘要（当前主流程仍走抽取式）
-provider: openai          # openai / anthropic / ollama
-api_key: ""               # API 密钥（建议改用 .env，不要写进配置文件）
-model: gpt-4o-mini
-base_url: ""              # 兼容代理或本地部署
-prompt_template: |        # 摘要提示词模板
-  请为以下网络安全资讯生成中文摘要…
-```
-
-> **当前为预留位**：`enabled: true` 也只会在日志里提示“外部调用尚未实现”，
-> 实际仍使用抽取式摘要（见 `llm_processor.process()`）。接入生成式摘要属于
-> 另一档改造，需同时补齐密钥来源（`.env` / `config/secrets.json`）、失败回退与
-> 调用缓存。
-
----
-
 ## 环境变量
 
 支持从项目根目录 `.env` 文件加载，也支持直接设置系统环境变量。
@@ -721,6 +747,7 @@ prompt_template: |        # 摘要提示词模板
 | `CONFIG_PASSWORD` | 管理后台 HTTP Basic Auth 密码 | 否（留空不启用认证） |
 | `SCHOLAR_API_KEY` | Semantic Scholar API 密钥 | 否（无 key 有频率限制） |
 | `GITHUB_TOKEN` | GitHub Personal Access Token | 否（无 token 有频率限制） |
+| `REPORT_LEGACY_DATA` | 过渡开关：设为 `1` 时额外写 all/review/cat 数据文件（默认只写 manifest + 单篇） | 否（仅 7 天过渡期使用） |
 
 ---
 
@@ -742,6 +769,10 @@ prompt_template: |        # 摘要提示词模板
 ### 添加新信源
 
 编辑 `config/source_config.yaml`，添加一条信源记录。RSS 类型最简配置只需 `name`、`url`、`type: rss`、`language`、`enabled`（字段名是 `url`，不是 `feed_url`）。保存时会做结构校验，缺少 `name` / `url` 或 YAML 语法错误会被拒绝。
+
+历史停用源不要删：整块移到 `config/sources_retired.yaml` 留档。后台信源表保存时会保留每条的
+完整原文块（`schedule` / `timeout` / `scraper_config` / `title_exclude` / `note` 等不会丢），
+但仍建议改完跑一次 `python -c "import yaml; yaml.safe_load(open('config/source_config.yaml', encoding='utf-8'))"` 校验。
 
 公众号类信源优先找官网 RSS；没有官网 RSS 时，可用安全内参作者聚合 API：
 `url: https://www.secrss.com/api/articles?author=<公众号名>`、`type: api`、
@@ -779,7 +810,7 @@ python scripts/dedup_report.py
 - **任何密钥都不得写入 `config/` 下的配置文件或提交进版本库** — 腾讯云密钥用 `.env` 或 `config/secrets.json`，其余用环境变量
 - 评分阈值（stage1: 30, stage2: 80）改动需谨慎，影响报告条数质量
 - `config/source_config.yaml` 中 `enabled: false` 的信源不要删除，留作记录
-- `templates/weekly_report.html` 中的 `<!--DETAIL_PANEL_START-->` / `<!--DETAIL_PANEL_END-->` 标记供移动版转换移除桌面详情面板，不要删除
+- `templates/weekly_report.html` 中的 `<!--DETAIL_PANEL_START-->` / `<!--DETAIL_PANEL_END-->` 是历史移动版转换标记；单 HTML 后窄屏由 CSS 隐藏详情栏，保留不影响渲染，不要删除
 - 保留期清理**不得删除** `data/favorites/`（收藏是完整快照，永久保留），也不得删除最新一版报告数据；清理不备份，删了不可恢复
 - 滚动库 `data/state/rolling_items.json` 不得加入 `INTERMEDIATE_FILES`（否则每天累加结果会被开跑清空）
 
@@ -789,3 +820,4 @@ python scripts/dedup_report.py
 
 - [设计文档](docs/superpowers/specs/2026-06-22-security-weekly-report-design.md) — 分类体系、标签维度、布局规范
 - [API 采集设计](docs/superpowers/specs/2026-06-30-api-collector-design.md) — API 采集通道设计
+- [架构精简阶段 0：安全网与准入条件](docs/architecture-slimming-phase0.md) — 冻结样本、报告对比、确定性重放与阶段 1 门禁

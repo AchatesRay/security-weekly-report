@@ -1,4 +1,4 @@
-"""报告生成 — Jinja2 渲染 HTML 日报（桌面版）
+"""报告生成 — Jinja2 渲染单份响应式 HTML 日报（桌面/移动共用）
 
 数据流：translated_items.json（优先）> enhanced_items.json > classified_items.json
 
@@ -17,6 +17,7 @@
 
 import hashlib
 import json
+import os
 import re
 from collections import Counter
 from datetime import datetime, timedelta
@@ -25,11 +26,13 @@ from pathlib import Path
 import yaml
 from bs4 import BeautifulSoup
 from jinja2 import Environment, FileSystemLoader
+from markupsafe import Markup
 
 from .image_localizer import localize_items, prune_assets
 
-from ..utils import (DATA_DIR, REPORTS_DIR, SETTINGS_PATH, SOURCES_PATH,
-                     TEMPLATES_DIR, atomic_write, atomic_write_text, precompress)
+from ..utils import (CATEGORIES_PATH, DATA_DIR, REPORTS_DIR, SETTINGS_PATH,
+                     SOURCES_PATH, TEMPLATES_DIR, atomic_write,
+                     atomic_write_text, precompress)
 from ..utils.rolling_store import update_store
 from ..utils.textnorm import item_id
 
@@ -41,6 +44,15 @@ SOURCE_HEALTH_PATH = DATA_DIR / "source_health.json"
 LATEST_REPORT = REPORTS_DIR / "Security_Reports.html"
 
 UNCLASSIFIED = "未分类"
+
+
+def _json_for_script(obj) -> Markup:
+    """紧凑 JSON 注入 <script>：避免 tojson 的空格撑大单页，并转义 </script>。"""
+    text = json.dumps(obj, ensure_ascii=False, separators=(",", ":"))
+    text = (text.replace("</", "<\\/")
+                .replace("\u2028", "\\u2028")
+                .replace("\u2029", "\\u2029"))
+    return Markup(text)
 
 # 日更滚动窗口默认值（settings.json 的 report.rolling 可覆盖）
 DEFAULT_WINDOW_DAYS = 14
@@ -62,39 +74,43 @@ SOURCE_ALERT_SEVERITY = {
 }
 
 
-def _load_category_order() -> list[str]:
-    try:
-        with open(SETTINGS_PATH, encoding="utf-8") as f:
-            cfg = json.load(f)
-        order = cfg.get("category_order", [])
-        if isinstance(order, list) and order:
-            return [c for c in order if isinstance(c, str) and c.strip()]
-    except Exception:
-        pass
-    return []
-
-
-DEFAULT_CATEGORY_ORDER = [
-    "① AI/LLM 安全",
-    "② 威胁情报与攻防对抗",
-    "③ 漏洞态势与供应链安全",
-    "④ 政策法规与标准框架",
-    "⑤ 产业动态与技术趋势",
-    "⑥ 数据安全与隐私保护",
-    UNCLASSIFIED,
+DEFAULT_CATEGORIES = [
+    {"name": "① AI/LLM 安全", "prefix": "①", "short": "AI 安全", "color": "#0a84ff", "report_visible": True},
+    {"name": "② 威胁情报与攻防对抗", "prefix": "②", "short": "威胁情报", "color": "#ff453a", "report_visible": True},
+    {"name": "③ 漏洞态势与供应链安全", "prefix": "③", "short": "漏洞与供应链", "color": "#ff9f0a", "report_visible": True},
+    {"name": "④ 政策法规与标准框架", "prefix": "④", "short": "政策与标准", "color": "#30d158", "report_visible": True},
+    {"name": "⑤ 产业动态与技术趋势", "prefix": "⑤", "short": "产业趋势", "color": "#bf5af2", "report_visible": True},
+    {"name": "⑥ 数据安全与隐私保护", "prefix": "⑥", "short": "数据安全", "color": "#64d2ff", "report_visible": True},
+    {"name": "⑦ 产业与商业动态", "prefix": "⑦", "short": "产业与商业", "color": "#ffd60a", "report_visible": False},
+    {"name": UNCLASSIFIED, "prefix": "", "short": "未分类", "color": "#8e8e93", "report_visible": True},
 ]
 
-# 报告页不展示的分类：⑦ 商业动态的主题权重只有 0.15，本就不占版面。
-# 分类仍保留在评分/后台与「待复核」里，只是不再出现在报告的筛选条；
-# 否则会形成一个永远空白的 tab（2026-11-16 用户确认移除）。
-HIDDEN_REPORT_CATEGORIES = {"⑦ 产业与商业动态"}
+
+def _load_categories() -> list[dict]:
+    """分类唯一正本：config/categories.json；坏文件回退默认值。"""
+    try:
+        with open(CATEGORIES_PATH, encoding="utf-8") as f:
+            data = json.load(f)
+        rows = data.get("categories") if isinstance(data, dict) else data
+        if isinstance(rows, list) and rows:
+            out = [r for r in rows if isinstance(r, dict) and r.get("name")]
+            if out:
+                return out
+    except Exception:
+        pass
+    return [dict(r) for r in DEFAULT_CATEGORIES]
+
+
+CATEGORY_DEFS = _load_categories()
+HIDDEN_REPORT_CATEGORIES = {
+    c["name"] for c in CATEGORY_DEFS if not c.get("report_visible", True)
+}
 
 
 def _category_order() -> list[str]:
-    """返回分类顺序，并保证“未分类”始终存在（否则兜底分组会 KeyError）"""
-    order = _load_category_order() or list(DEFAULT_CATEGORY_ORDER)
-    # 即使管理员在 settings.json 里把 ⑦ 加回来，也不在报告页展示
-    order = [c for c in order if c not in HIDDEN_REPORT_CATEGORIES]
+    """返回报告页分类顺序（隐藏分类不展示，未分类始终兜底）。"""
+    order = [c["name"] for c in CATEGORY_DEFS
+             if c.get("report_visible", True) and c["name"] not in HIDDEN_REPORT_CATEGORIES]
     if UNCLASSIFIED not in order:
         order.append(UNCLASSIFIED)
     return order
@@ -483,15 +499,16 @@ def build_json_items(items: list[dict]) -> list[dict]:
     return result
 
 
-BRIEF_CATEGORIES = [
-    ("①", "AI/LLM 安全", "AI 安全", "#0a84ff"),
-    ("②", "威胁情报与攻防对抗", "威胁情报", "#ff453a"),
-    ("③", "漏洞态势与供应链安全", "漏洞与供应链", "#ff9f0a"),
-    ("④", "政策法规与标准框架", "政策与标准", "#30d158"),
-    ("⑤", "产业动态与技术趋势", "产业趋势", "#bf5af2"),
-    ("⑥", "数据安全与隐私保护", "数据安全", "#64d2ff"),
-    ("⑦", "产业与商业动态", "产业与商业", "#ffd60a"),
-]
+def _brief_categories() -> list[tuple]:
+    rows = [(c.get("prefix", ""),
+             re.sub(r"^[★●◐①②③④⑤⑥⑦]\s*", "", c["name"]),
+             c.get("short") or c["name"], c.get("color") or "#8e8e93")
+            for c in CATEGORY_DEFS if c.get("prefix")]
+    return rows or [(r["prefix"], r["name"], r["short"], r["color"])
+                    for r in DEFAULT_CATEGORIES if r.get("prefix")]
+
+
+BRIEF_CATEGORIES = _brief_categories()
 BRIEF_PREFIX_ORDER = {c[0]: i for i, c in enumerate(BRIEF_CATEGORIES)}
 BRIEF_CAT_BY_PREFIX = {c[0]: c for c in BRIEF_CATEGORIES}
 
@@ -505,7 +522,7 @@ def build_brief_items(items: list[dict], cat_index: dict[str, int],
 
     新旧字段并存是有意为之：前端展示用 `id/ai/source/...`，收藏与标注
     接口仍按服务端原有的 `item_id/source_name/published_date/...` 提交。
-    正文大字段在这里照常带上，由 mobile_converter 统一剔除后按需加载。
+    正文大字段在这里直接剔除，选中条目时从单篇 JSON 按需加载。
     """
     result = []
     for item in items:
@@ -526,6 +543,7 @@ def build_brief_items(items: list[dict], cat_index: dict[str, int],
             x["summary"] = (x.get("summary") or "")[:800]
         x.update({
             "id": item.get("item_id", ""),
+            "ed": item.get("data_edition") or "",
             "ai": item.get("ai_summary", ""),
             "kind": item.get("ai_summary_kind", ""),
             "source": item.get("source_name", ""),
@@ -537,7 +555,6 @@ def build_brief_items(items: list[dict], cat_index: dict[str, int],
             "score": item.get("confidence_score", 0),
             "raw": item.get("raw_score", item.get("confidence_score", 0)),
             "bd": item.get("score_breakdown") or {},
-            "html": "",   # 选中时由 /reports/data_*_item_*.json 懒加载
             "ft": item.get("fulltext_fetched", True),
             "dup": item.get("duplicate_count", 0),
             "dec": item.get("filter_decision") or "accepted",
@@ -598,17 +615,108 @@ def build_brief_meta(items: list[dict], groups: dict, edition: str,
 
 
 def save_weekly_data(items: list[dict], week_str: str):
-    """将本周数据保存为独立 JSON 文件"""
+    """将本周数据保存为独立 JSON 文件（过渡期兼容，默认不再调用）"""
     path = REPORTS_DIR / f"data_{week_str}.json"
     atomic_write(path, items)
 
 
-def save_item_data(items: list[dict], edition: str) -> int:
+def _item_content_digest(item: dict) -> str:
+    """条目正文的稳定摘要，用于 manifest 完整性核对。"""
+    payload = (item.get("content_html") or item.get("full_body")
+               or item.get("ai_summary") or item.get("summary") or "")
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
+
+def build_report_manifest(accepted: list[dict], review: list[dict],
+                          groups: dict, cat_index: dict, edition: str,
+                          generated_at: str) -> dict:
+    """生成轻量报告清单，替代 all / review / cat 三族数据文件。
+
+    读者正文仍由单篇 ``data_<edition>_item_<id>.json`` 提供；本清单只保留
+    id / 标题 / 分类 / 来源 / URL / 收录决策 / 正文哈希，供保留期与运行审计
+    在不加载全文的情况下核对条目集合。
+    """
+    accepted_ids = {str(x.get("item_id")) for x in accepted if x.get("item_id")}
+    categories = []
+    for idx, (cat_name, cat_items) in enumerate(groups.items()):
+        categories.append({
+            "index": idx,
+            "name": re.sub(r"^[★●◐①②③④⑤⑥⑦]\s*", "", cat_name),
+            "count": len(cat_items),
+        })
+
+    rows = []
+    for item in accepted + review:
+        iid = str(item.get("item_id") or "")
+        if not iid:
+            continue
+        category = item.get("category") or ""
+        rows.append({
+            "item_id": iid,
+            "title": item.get("title") or "",
+            "category": category,
+            "category_index": cat_index.get(category, -1),
+            "source_name": item.get("source_name") or "",
+            "url": item.get("url") or "",
+            "decision": "accepted" if iid in accepted_ids else "review",
+            "content_sha256": _item_content_digest(item),
+        })
+
+    return {
+        "version": 1,
+        "edition": edition,
+        "generated_at": generated_at,
+        "counts": {
+            "accepted": len(accepted),
+            "review": len(review),
+            "items": len(rows),
+        },
+        "categories": categories,
+        "items": rows,
+    }
+
+
+def save_report_manifest(accepted: list[dict], review: list[dict],
+                         groups: dict, cat_index: dict, edition: str,
+                         generated_at: str) -> Path:
+    path = REPORTS_DIR / f"data_{edition}_manifest.json"
+    manifest = build_report_manifest(
+        accepted, review, groups, cat_index, edition, generated_at)
+    atomic_write(path, manifest)
+    return path
+
+
+def _remove_legacy_data(edition: str) -> int:
+    """删掉同一版遗留的 all / review / cat 文件（含 .gz）。
+
+    默认模式重跑当天报告时，上一轮可能还留着旧数据族；不清理会继续占磁盘，
+    也会让旧缓存页误以为兜底文件仍可用。
+    """
+    paths = [REPORTS_DIR / f"data_{edition}.json",
+             REPORTS_DIR / f"data_{edition}_review.json"]
+    paths.extend(REPORTS_DIR.glob(f"data_{edition}_cat_*.json"))
+    removed = 0
+    for path in paths:
+        for candidate in (path, Path(str(path) + ".gz")):
+            if candidate.exists():
+                try:
+                    candidate.unlink()
+                    removed += 1
+                except OSError:
+                    pass
+    return removed
+
+
+def save_item_data(items: list[dict], edition: str,
+                   keep_ids: set[str] | None = None) -> int:
     """把每条正文单独落盘，供前端按篇懒加载。
 
     移动端首次打开一篇文章只取 ``data_<edition>_item_<item_id>.json``
-    （约 20KB），不再整包拉取分类 JSON（最大一类约 2MB）。分类 JSON 仍然
-    保留：旧版归档页与浏览器缓存里的旧页面还在按分类懒加载。
+    （约 20KB），不再整包拉取分类 JSON（最大一类约 2MB）。分类 / review /
+    all 三族默认停写，旧归档页仍保留它们作为缓存兜底。
+
+    ``keep_ids`` 是当前窗口仍在展示的条目：同一天重跑时，早先写入但本轮
+    未被重新选中的单篇文件必须保留，否则滚动窗口里指向本版的条代会 404。
     """
     written: set[str] = set()
     for item in items:
@@ -620,9 +728,15 @@ def save_item_data(items: list[dict], edition: str) -> int:
         atomic_write(path, item)
         written.add(path.name)
 
-    # 同一天重跑时条目集合可能变化：清掉本次未写入的旧单篇文件，避免残留
+    # 同一天重跑时条目集合可能变化：清掉本次未写入、且不在当前窗口内的
+    # 旧单篇文件，避免残留；窗口内旧条目（可能来自早先同版运行）保留。
+    keep = keep_ids if keep_ids is not None else {
+        str(x.get("item_id")) for x in items if x.get("item_id")}
     for old in REPORTS_DIR.glob(f"data_{edition}_item_*.json"):
         if old.name in written:
+            continue
+        old_id = old.name[len(f"data_{edition}_item_"):-len(".json")]
+        if old_id in keep:
             continue
         try:
             old.unlink()
@@ -823,6 +937,8 @@ def generate_report():
 
     json_today = build_json_items(accepted_today)
     json_review = build_json_items(review_items)
+    for x in json_today + json_review:
+        x["data_edition"] = edition
 
     # 近 N 天累加：store 存的是最终上屏 JSON 快照，渲染直接复用。
     # 待复核条目只保留当天的，不进入滚动窗口。
@@ -886,6 +1002,11 @@ def generate_report():
     env = Environment(loader=FileSystemLoader(str(TEMPLATES_DIR)), autoescape=True)
     template = env.get_template("weekly_report.html")
 
+    brief_items = build_brief_items(json_items, cat_index, edition)
+    brief_meta = build_brief_meta(
+        json_items, groups, edition, total_count, review_count,
+        window_days, now.strftime("%Y-%m-%d %H:%M"))
+
     html = template.render(
         week_str=edition,
         window_days=window_days,
@@ -899,22 +1020,40 @@ def generate_report():
         translation_warning=translation_warning,
         cat_names=cat_names,
         cat_counts=cat_counts,
-        brief_items=build_brief_items(json_items, cat_index, edition),
-        brief_meta=build_brief_meta(
-            json_items, groups, edition, total_count, review_count,
-            window_days, now.strftime("%Y-%m-%d %H:%M")),
+        brief_items=brief_items,
+        brief_meta=brief_meta,
+        brief_items_json=_json_for_script(brief_items),
+        brief_meta_json=_json_for_script(brief_meta),
     )
 
     # ── 渲染成功后才落盘 ──
     # 顺序很关键：data_*.json 是前端按需加载详情的依据，必须先确保 HTML
     # 能成功渲染，否则会出现“新数据 + 旧页面”的不一致
     REPORTS_DIR.mkdir(parents=True, exist_ok=True)
-    save_weekly_data(accepted_items, edition)
-    save_weekly_data(json_review, f"{edition}_review")
-    for cat_idx, (cat_name, cat_items) in enumerate(groups.items()):
-        save_weekly_data(cat_items, f"{edition}_cat_{cat_idx}")
-    item_file_count = save_item_data(json_items, edition)
-    print(f"[REPORT] 单篇正文 JSON: {item_file_count} 个")
+    # 7 天过渡开关：旧浏览器缓存页仍可能按分类 JSON 懒加载。
+    # 默认只写 manifest + 单篇；需要兜底时在 .env 设 REPORT_LEGACY_DATA=1，
+    # 过渡期结束后删除本分支与模板里的 _loadCatDetail 兜底。
+    legacy = os.environ.get("REPORT_LEGACY_DATA", "").strip().lower() in (
+        "1", "true", "yes", "on")
+    # 只写今天新增/待复核条目的单篇 JSON；窗口内旧条目的文件留在各自版本，
+    # 由前端按 item.ed（data_edition）定位，避免每天重写 140 份正文。
+    window_ids = {str(x.get("item_id")) for x in json_items if x.get("item_id")}
+    item_file_count = save_item_data(
+        json_today + json_review, edition, keep_ids=window_ids)
+    manifest_path = save_report_manifest(
+        accepted_items, json_review, groups, cat_index, edition,
+        now.strftime("%Y-%m-%d %H:%M:%S"))
+    if legacy:
+        save_weekly_data(accepted_items, edition)
+        save_weekly_data(json_review, f"{edition}_review")
+        for cat_idx, (cat_name, cat_items) in enumerate(groups.items()):
+            save_weekly_data(cat_items, f"{edition}_cat_{cat_idx}")
+        print("[REPORT] 兼容模式：仍写 all/review/cat 数据文件（REPORT_LEGACY_DATA=1）")
+    else:
+        removed = _remove_legacy_data(edition)
+        if removed:
+            print(f"[REPORT] 清理同版遗留数据文件 {removed} 个")
+    print(f"[REPORT] 单篇正文 JSON: {item_file_count} 个；清单: {manifest_path.name}")
 
     atomic_write_text(LATEST_REPORT, html)
 

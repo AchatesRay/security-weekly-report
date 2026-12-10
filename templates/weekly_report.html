@@ -598,11 +598,11 @@ html.reader-open,body.reader-open{overflow:hidden}
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
 <script>
-/* 生产数据：服务端注入。桌面/移动转换器会把 _allItems 里的正文大字段剔除，
-   选中条目时再按单篇 JSON（data_*_item_*.json）懒加载。 */
+/* 生产数据：服务端注入。列表只带短字段，正文按单篇 JSON 懒加载。
+   单 HTML：桌面与移动共用本页，窄屏用 CSS 隐藏桌面详情栏并启用阅读层。 */
 var _currentWeek = {{ week_str|tojson }};
-var _allItems = {{ brief_items|tojson }};
-var BRIEF = {{ brief_meta|tojson }};
+var _allItems = {{ brief_items_json|safe }};
+var BRIEF = {{ brief_meta_json|safe }};
 BRIEF.items = _allItems;
 </script>
 <script>
@@ -1264,7 +1264,8 @@ BRIEF.items = _allItems;
     if (!iid) return _loadCatDetail(item);
     if (_itemCache[iid]) return Promise.resolve(_itemCache[iid]);
     if (_itemFetch[iid]) return _itemFetch[iid];
-    var p = fetch('/reports/data_' + _currentWeek + '_item_' + encodeURIComponent(iid) + '.json', { credentials:'same-origin' })
+    var ed = item.ed || item.data_edition || _currentWeek;
+    var p = fetch('/reports/data_' + ed + '_item_' + encodeURIComponent(iid) + '.json', { credentials:'same-origin' })
       .then(function(r){ if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
       .then(function(full){ _itemCache[iid] = full || null; return _itemCache[iid]; })
       .catch(function(){ return null; })
@@ -1304,7 +1305,7 @@ BRIEF.items = _allItems;
   function renderDetailPane(item){
     var inner = $('#detailInner');
     var actions = $('#detailActions');
-    if (!inner || !actions) return;   // 移动版已移除桌面详情面板
+    if (!inner || !actions) return;   // 单 HTML 下窄屏无桌面详情栏
     if (!item) {
       inner.innerHTML = '<div class="detail-empty"><div class="mark">◇</div>'
         + '<h3>从左侧选择一条情报</h3><p>右侧会一直保留你正在读的内容。</p></div>';
@@ -1848,7 +1849,7 @@ BRIEF.items = _allItems;
     var root = document.documentElement;
     var splitter = $('#splitter');
     var pane = $('#listPane');
-    if (!splitter || !pane) return;   // 移动版无桌面中缝
+    if (!splitter || !pane) return;   // 窄屏隐藏桌面中缝
     var dragging = false, startX = 0, startW = 0;
     function clamp(w){
       var max = Math.min(720, Math.max(380, window.innerWidth * 0.52));

@@ -193,7 +193,6 @@ td .btn-icon:hover { color:var(--danger); background:var(--danger-soft); }
       <div class="nav-item" data-tab="keywords-mgr"><span class="nav-icon">🏷️</span> 关键词管理</div>
       <div class="nav-item" data-tab="scoring"><span class="nav-icon">📊</span> 评分配置</div>
       <div class="nav-item" data-tab="dedup"><span class="nav-icon">🔗</span> 去重策略</div>
-      <div class="nav-item" data-tab="llm"><span class="nav-icon">🧠</span> LLM 配置</div>
       <div class="nav-item" data-tab="translate"><span class="nav-icon">🌐</span> 翻译配置</div>
       <div class="nav-item" data-tab="pipeline"><span class="nav-icon">⚡</span> 管道控制</div>
     </nav>
@@ -383,43 +382,6 @@ td .btn-icon:hover { color:var(--danger); background:var(--danger-soft); }
       <button class="btn btn-primary" onclick="saveSettings()">保存设置</button>
     </div>
 
-    <!-- Tab: LLM 配置 -->
-    <div class="tab-content" id="tab-llm">
-      <div class="page-title">🧠 LLM 配置</div>
-      <div class="page-desc">配置 AI 摘要生成的模型参数（预留功能）</div>
-      <div class="card">
-        <div class="form-row">
-          <div class="form-group">
-            <label>启用</label>
-            <select id="llmEnabled"><option value="false">否</option><option value="true">是</option></select>
-          </div>
-          <div class="form-group">
-            <label>Provider</label>
-            <select id="llmProvider"><option>openai</option><option>anthropic</option><option>ollama</option></select>
-          </div>
-          <div class="form-group">
-            <label>Model</label>
-            <input type="text" id="llmModel" placeholder="gpt-4o-mini">
-          </div>
-        </div>
-        <div class="form-row">
-          <div class="form-group">
-            <label>API Key</label>
-            <input type="password" id="llmApiKey" placeholder="sk-...">
-          </div>
-          <div class="form-group">
-            <label>Base URL（可选）</label>
-            <input type="text" id="llmBaseUrl" placeholder="https://api.openai.com/v1">
-          </div>
-        </div>
-        <div class="form-group">
-          <label>Prompt 模板</label>
-          <textarea id="llmPrompt" rows="5"></textarea>
-        </div>
-      </div>
-      <button class="btn btn-primary" onclick="saveLlm()">保存 LLM 配置</button>
-    </div>
-
     <!-- Tab: 翻译配置 -->
     <div class="tab-content" id="tab-translate">
       <div class="page-title">🌐 翻译配置</div>
@@ -477,7 +439,6 @@ td .btn-icon:hover { color:var(--danger); background:var(--danger-soft); }
 var _sources = [];
 var _sourceStatus = {};
 var _settings = { dedup: {}, translate: {} };
-var _llm = { enabled: false, provider: 'openai', api_key: '', model: '', base_url: '', prompt_template: '' };
 var _catNames = ['① AI/LLM 安全','② 威胁情报与攻防对抗','③ 漏洞态势与供应链安全','④ 政策法规与标准框架','⑤ 产业动态与技术趋势','⑥ 数据安全与隐私保护','⑦ 产业与商业动态'];
 
 // -- Protocol check --
@@ -520,16 +481,26 @@ document.querySelectorAll('.nav-item').forEach(function(el) {
 
 // -- Sources --
 
+var _sourcesHeader = [];
 function parseSources(yaml) {
   var sources = [];
   var current = null;
+  _sourcesHeader = [];
   yaml.split('\n').forEach(function(line) {
     var m = line.match(/^-\s+name:\s*(.+)$/);
     if (m) {
       if (current) sources.push(current);
-      current = { name: m[1].trim(), url: '', type: 'rss', language: 'en', group: '其他', enabled: true };
+      current = { name: m[1].trim(), url: '', type: 'rss', language: 'en', group: '其他', enabled: true, _raw: [line] };
+      return;
+    }
+    if (!current) {
+      if (line.trim() && line.trim() !== 'sources:') _sourcesHeader.push(line);
+      return;
     }
     if (current) {
+      // 保留整块原文：后台表单只编辑 6 个基础字段，schedule / timeout /
+      // scraper_config / title_exclude / note 等逐源配置不能在保存时被抹掉。
+      current._raw.push(line);
       var kv;
       kv = line.match(/^\s+url:\s*(.+)$/); if (kv) current.url = kv[1].trim();
       kv = line.match(/^\s+type:\s*(.+)$/); if (kv) current.type = kv[1].trim();
@@ -542,16 +513,38 @@ function parseSources(yaml) {
   return sources;
 }
 
+function setSourceField(lines, key, value) {
+  var re = new RegExp('^\\s*' + key + ':\\s*');
+  for (var i = 0; i < lines.length; i++) {
+    if (re.test(lines[i])) { lines[i] = '  ' + key + ': ' + value; return; }
+  }
+  // 缺失字段插在块尾部注释/空行之前，避免落到下一个信源或分节标题后面
+  var at = lines.length;
+  for (var j = 1; j < lines.length; j++) {
+    if (!lines[j].trim() || lines[j].replace(/^\s+/, '').charAt(0) === '#') { at = j; break; }
+  }
+  lines.splice(at, 0, '  ' + key + ': ' + value);
+}
+
 function buildSourcesYaml(sources) {
-  var lines = ['sources:'];
+  var lines = _sourcesHeader.concat(['sources:']);
   sources.forEach(function(s) {
-    lines.push('- name: ' + s.name);
-    lines.push('  group: ' + (s.group || '其他'));
-    lines.push('  url: ' + s.url);
-    lines.push('  type: ' + s.type);
-    lines.push('  language: ' + s.language);
-    lines.push('  enabled: ' + (s.enabled ? 'true' : 'false'));
+    var block = (s._raw && s._raw.length) ? s._raw.slice() : [
+      '- name: ' + s.name, '  group: ' + (s.group || '其他'),
+      '  url: ' + s.url, '  type: ' + s.type,
+      '  language: ' + s.language, '  enabled: true'];
+    block[0] = '- name: ' + s.name;
+    setSourceField(block, 'group', s.group || '其他');
+    setSourceField(block, 'url', s.url);
+    setSourceField(block, 'type', s.type);
+    setSourceField(block, 'language', s.language);
+    setSourceField(block, 'enabled', s.enabled ? 'true' : 'false');
+    // 去掉块尾多余空行，然后补一个空行分隔下一个信源
+    while (block.length > 1 && !block[block.length - 1].trim()) block.pop();
+    lines = lines.concat(block);
+    lines.push('');
   });
+  while (lines.length > 1 && !lines[lines.length - 1].trim()) lines.pop();
   return lines.join('\n');
 }
 
@@ -866,67 +859,11 @@ function saveSettings() {
       // （不带上它的话，保存设置会把这个字段抹掉）
       fields: (t.fields && t.fields.length) ? t.fields : ['title', 'ai_summary'],
     },
-    category_order: _catNames.concat(['未分类']),
   };
   // 保留本页没有控件的设置项（摘要长度），否则保存设置会把它抹掉
   if (_settings.summary) settings.summary = _settings.summary;
   api('PUT', '/api/config/settings', { settings: settings }).then(function(r) {
     if (r.ok) toast('设置已保存', 'success');
-    else toast(r.error || '保存失败', 'error');
-  });
-}
-
-// -- LLM --
-
-function parseLlm(yaml) {
-  var cfg = { enabled: false, provider: 'openai', api_key: '', model: '', base_url: '', prompt_template: '' };
-  yaml.split('\n').forEach(function(line) {
-    var kv = line.match(/^(\w+):\s*(.*)$/);
-    if (kv) {
-      var key = kv[1].trim();
-      var val = kv[2].trim();
-      if (key === 'enabled') cfg.enabled = val === 'true';
-      else if (key === 'provider') cfg.provider = val;
-      else if (key === 'api_key') cfg.api_key = val;
-      else if (key === 'model') cfg.model = val;
-      else if (key === 'base_url') cfg.base_url = val;
-      else if (key === 'prompt_template') cfg.prompt_template = val.replace(/^['"]|['"]$/g, '');
-    }
-  });
-  return cfg;
-}
-
-function buildLlmYaml(cfg) {
-  return 'enabled: ' + (cfg.enabled ? 'true' : 'false') + '\n' +
-    'provider: ' + cfg.provider + '\n' +
-    'api_key: "' + cfg.api_key + '"\n' +
-    'model: ' + cfg.model + '\n' +
-    'base_url: "' + cfg.base_url + '"\n' +
-    'prompt_template: |\n' +
-    '  ' + (cfg.prompt_template || '请为以下网络安全资讯生成中文摘要...').replace(/\n/g, '\n  ');
-}
-
-function renderLlm() {
-  document.getElementById('llmEnabled').value = String(_llm.enabled);
-  document.getElementById('llmProvider').value = _llm.provider;
-  document.getElementById('llmApiKey').value = _llm.api_key;
-  document.getElementById('llmModel').value = _llm.model;
-  document.getElementById('llmBaseUrl').value = _llm.base_url;
-  document.getElementById('llmPrompt').value = _llm.prompt_template;
-}
-
-function saveLlm() {
-  var cfg = {
-    enabled: document.getElementById('llmEnabled').value === 'true',
-    provider: document.getElementById('llmProvider').value,
-    api_key: document.getElementById('llmApiKey').value,
-    model: document.getElementById('llmModel').value,
-    base_url: document.getElementById('llmBaseUrl').value,
-    prompt_template: document.getElementById('llmPrompt').value,
-  };
-  var yaml = buildLlmYaml(cfg);
-  api('PUT', '/api/config/llm', { yaml: yaml }).then(function(r) {
-    if (r.ok) toast('LLM 配置已保存', 'success');
     else toast(r.error || '保存失败', 'error');
   });
 }
@@ -1060,7 +997,6 @@ function loadAll() {
   Promise.all([
     api('GET', '/api/config/sources').then(function(r) { if (r.yaml) _sources = parseSources(r.yaml); renderSources(); }),
     api('GET', '/api/config/settings').then(function(r) { if (r.ok) _settings = r.settings; renderSettings(); }),
-    api('GET', '/api/config/llm').then(function(r) { if (r.yaml) _llm = parseLlm(r.yaml); renderLlm(); }),
     api('GET', '/api/config/source_status').then(function(r) { if (r.ok) _sourceStatus = r.status || {}; renderSources(); }),
     api('GET', '/api/config/scoring_keywords').then(function(r) { if (r.ok) { _scoringConfig = r.config; var editor = document.getElementById('scoringEditor'); if (editor) editor.value = JSON.stringify(r.config, null, 2); renderKeywordManager(); } }),
   ]).catch(function(e) {

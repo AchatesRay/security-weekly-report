@@ -268,13 +268,12 @@ SecurityInfo/
 │   ├── fulltext_extractor.py
 │   ├── deduplicator.py
 │   ├── translator.py
-│   ├── llm_processor.py       # 预留空壳
+│   ├── llm_processor.py       # 抽取式摘要
 │   └── report_generator.py
 ├── config/
 │   ├── source_config.yaml     # 信源配置
 │   ├── scoring_keywords.json  # 评分关键词
 │   ├── keywords.json          # 关键词别名
-│   ├── llm_config.yaml        # LLM 配置(预留)
 │   └── settings.json          # 管理后台配置
 ├── templates/
 │   ├── weekly_report.html     # Jinja2 模板
@@ -322,20 +321,6 @@ sources:
 ```
 
 采用「词级加权 + 位置加成 + 组合校验」的累加评分机制。关键词同时携带分类和内容类型元数据，评分与分类共用同一套关键词。详见 `pipeline/scorer.py`。
-
-### llm_config.yaml (预留)
-
-```yaml
-enabled: false
-provider: openai
-api_key: ""
-model: gpt-4o-mini
-base_url: ""
-prompt_template: |
-  请为以下网络安全资讯生成中文摘要: {content}
-```
-
----
 
 ## 技术栈
 
