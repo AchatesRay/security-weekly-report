@@ -13,6 +13,8 @@ import json
 import os
 import socket
 import tempfile
+import threading
+import time
 from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
 from pathlib import Path
@@ -231,7 +233,34 @@ def _ip_is_internal(ip) -> bool:
     return not ip.is_global
 
 
-def validate_public_url(url: str) -> str:
+def _getaddrinfo_with_timeout(host: str, port: int, timeout: float | None):
+    """在限定时间内完成 DNS 解析；超时抛 UnsafeURLError。
+
+    系统 getaddrinfo 没有超时参数，坏域名或网络不可达时可能阻塞数十秒；
+    这里把解析放到守护线程里等待，超时后主线程立即返回。
+    """
+    if timeout is None:
+        return socket.getaddrinfo(host, port, proto=socket.IPPROTO_TCP)
+
+    result: dict[str, Any] = {}
+
+    def _resolve() -> None:
+        try:
+            result["infos"] = socket.getaddrinfo(host, port, proto=socket.IPPROTO_TCP)
+        except BaseException as exc:  # noqa: BLE001 - 原样转交给调用方
+            result["error"] = exc
+
+    worker = threading.Thread(target=_resolve, name=f"dns-{host}", daemon=True)
+    worker.start()
+    worker.join(timeout)
+    if worker.is_alive():
+        raise UnsafeURLError(f"域名解析超时 {host}（>{timeout:.1f}s）")
+    if "error" in result:
+        raise result["error"]
+    return result.get("infos") or []
+
+
+def validate_public_url(url: str, dns_timeout: float | None = None) -> str:
     """校验 URL 可以安全地对外抓取，返回规范化后的 URL。
 
     拒绝：
@@ -269,8 +298,11 @@ def validate_public_url(url: str) -> str:
 
     # 域名：解析后逐个校验
     try:
-        infos = socket.getaddrinfo(host, parsed.port or (443 if parsed.scheme == "https" else 80),
-                                   proto=socket.IPPROTO_TCP)
+        infos = _getaddrinfo_with_timeout(
+            host,
+            parsed.port or (443 if parsed.scheme == "https" else 80),
+            dns_timeout,
+        )
     except socket.gaierror as e:
         raise UnsafeURLError(f"域名解析失败 {host}: {e}") from e
 
@@ -328,23 +360,67 @@ def _decode_body(body: bytes, content_type: str) -> str:
 
 
 def safe_get(url: str, *, headers: dict | None = None, timeout: float = DEFAULT_TIMEOUT,
-             max_bytes: int = DEFAULT_MAX_BYTES, max_redirects: int = DEFAULT_MAX_REDIRECTS) -> SafeResponse:
+             max_bytes: int = DEFAULT_MAX_BYTES, max_redirects: int = DEFAULT_MAX_REDIRECTS,
+             total_timeout: float | None = None) -> SafeResponse:
     """带 SSRF 防护的 GET 请求。
 
     - 起始 URL 与**每一次重定向目标**都经 validate_public_url() 校验，
       防止通过跳转绕过内网限制
     - 响应体按 max_bytes 边读边截断，不会把超大响应整体读入内存
+    - ``total_timeout`` 可选：整个请求（含 DNS、连接、重定向与逐块读取）的硬截止。
+      httpx 的 connect timeout 是“每次连接尝试”的上限，遇到多地址不可达时
+      仍可能累计到几十秒，因此这里再用守护线程兜一层真正的硬截止。
     """
+    if total_timeout is None:
+        return _safe_get_impl(
+            url, headers=headers, timeout=timeout, max_bytes=max_bytes,
+            max_redirects=max_redirects, total_timeout=None,
+        )
+
+    box: dict[str, Any] = {}
+
+    def _run() -> None:
+        try:
+            box["value"] = _safe_get_impl(
+                url, headers=headers, timeout=timeout, max_bytes=max_bytes,
+                max_redirects=max_redirects, total_timeout=total_timeout,
+            )
+        except BaseException as exc:  # noqa: BLE001 - 原样转交给调用方
+            box["error"] = exc
+
+    worker = threading.Thread(target=_run, name="safe-get", daemon=True)
+    worker.start()
+    worker.join(total_timeout + 0.5)
+    if worker.is_alive():
+        raise TimeoutError(f"总超时 {total_timeout:.1f}s")
+    if "error" in box:
+        raise box["error"]
+    return box["value"]
+
+
+def _safe_get_impl(url: str, *, headers: dict | None = None, timeout: float = DEFAULT_TIMEOUT,
+                   max_bytes: int = DEFAULT_MAX_BYTES, max_redirects: int = DEFAULT_MAX_REDIRECTS,
+                   total_timeout: float | None = None) -> SafeResponse:
     import httpx
 
-    current = validate_public_url(url)
+    deadline = time.monotonic() + total_timeout if total_timeout else None
+    current = validate_public_url(url, dns_timeout=total_timeout or timeout)
     headers = headers or {}
 
-    with httpx.Client(timeout=timeout, follow_redirects=False) as client:
+    with httpx.Client(follow_redirects=False) as client:
         for _ in range(max_redirects + 1):
-            with client.stream("GET", current, headers=headers) as resp:
+            now = time.monotonic()
+            if deadline is not None and now >= deadline:
+                raise TimeoutError(f"总超时 {total_timeout:.1f}s")
+            req_timeout = min(timeout, deadline - now) if deadline is not None else timeout
+            with client.stream("GET", current, headers=headers,
+                               timeout=max(0.1, req_timeout)) as resp:
                 if resp.is_redirect and resp.headers.get("location"):
-                    current = validate_public_url(urljoin(current, resp.headers["location"]))
+                    remaining = deadline - time.monotonic() if deadline is not None else timeout
+                    current = validate_public_url(
+                        urljoin(current, resp.headers["location"]),
+                        dns_timeout=max(0.1, remaining),
+                    )
                     continue
 
                 resp.raise_for_status()
@@ -352,6 +428,8 @@ def safe_get(url: str, *, headers: dict | None = None, timeout: float = DEFAULT_
                 total = 0
                 truncated = False
                 for chunk in resp.iter_bytes():
+                    if deadline is not None and time.monotonic() > deadline:
+                        raise TimeoutError(f"总超时 {total_timeout:.1f}s")
                     room = max_bytes - total
                     if len(chunk) >= room:
                         chunks.append(chunk[:room])

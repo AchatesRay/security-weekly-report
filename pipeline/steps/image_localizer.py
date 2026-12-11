@@ -40,8 +40,8 @@ _DEFAULT_CFG = {
     "enabled": True,
     "max_bytes": 5 * 1024 * 1024,
     "max_per_article": 12,
-    "timeout": 10,
-    "concurrency": 4,
+    "timeout": 8,
+    "concurrency": 8,
     "retention_days": 56,
 }
 
@@ -103,10 +103,12 @@ def _rel_path(item_key: str, filename: str) -> str:
 
 def _download(src: str, referer: str, cfg: dict) -> tuple[bytes, str]:
     """下载单张图片，返回 (bytes, 扩展名)；失败抛异常"""
+    limit = float(cfg.get("timeout", 8))
     resp = safe_get(
         src,
         headers={"User-Agent": USER_AGENT, "Referer": referer, "Accept": "image/*,*/*;q=0.8"},
-        timeout=float(cfg.get("timeout", 10)),
+        timeout=limit,
+        total_timeout=limit,
         max_bytes=int(cfg.get("max_bytes", 5 * 1024 * 1024)),
     )
     ctype = (resp.header("content-type") or "").split(";")[0].strip().lower()
@@ -180,6 +182,7 @@ def _collect_tasks(items: list[dict], cfg: dict) -> tuple[dict[int, BeautifulSou
 def localize_items(items: list[dict]) -> dict:
     """就地改写 items[*]["content_html"] 的图片地址，返回统计信息。"""
     cfg = load_config()
+    started = time.perf_counter()
     stats: dict[str, Any] = {
         "enabled": bool(cfg.get("enabled", True)),
         "items_with_html": 0,
@@ -188,17 +191,22 @@ def localize_items(items: list[dict]) -> dict:
         "images_reused": 0,
         "images_failed": 0,
         "bytes": 0,
+        "seconds": 0.0,
+        "download_seconds": 0.0,
     }
     if not stats["enabled"] or not items:
+        stats["seconds"] = round(time.perf_counter() - started, 2)
         return stats
 
     stats["items_with_html"] = sum(1 for i in items if i.get("content_html"))
     if not stats["items_with_html"]:
+        stats["seconds"] = round(time.perf_counter() - started, 2)
         return stats
 
     soups, tasks = _collect_tasks(items, cfg)
     stats["images_seen"] = len(tasks)
     if not tasks:
+        stats["seconds"] = round(time.perf_counter() - started, 2)
         return stats
 
     ASSETS_ROOT.mkdir(parents=True, exist_ok=True)
@@ -230,6 +238,7 @@ def localize_items(items: list[dict]) -> dict:
         def _work(task: dict) -> tuple[bytes, str]:
             return _download(task["src"], task["referer"], cfg)
 
+        download_started = time.perf_counter()
         with ThreadPoolExecutor(max_workers=workers) as pool:
             future_map = {pool.submit(_work, t): t for t in pending}
             for fut in as_completed(future_map):
@@ -240,6 +249,7 @@ def localize_items(items: list[dict]) -> dict:
                     failed_reasons[id(task)] = f"blocked:{e}"
                 except Exception as e:  # noqa: BLE001 — 单图失败不影响整轮
                     failed_reasons[id(task)] = f"{type(e).__name__}:{e}"
+        stats["download_seconds"] = round(time.perf_counter() - download_started, 2)
 
     for task in pending:
         result = downloads.get(id(task))
@@ -276,6 +286,7 @@ def localize_items(items: list[dict]) -> dict:
             task["img"]["src"] = local
             task["img"].attrs.pop("referrerpolicy", None)
         items[idx]["content_html"] = str(soup)
+    stats["seconds"] = round(time.perf_counter() - started, 2)
     return stats
 
 

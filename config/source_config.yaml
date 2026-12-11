@@ -24,7 +24,7 @@ sources:
   schedule: weekly
 - name: Anthropic Research
   group: AI厂商
-  url: https://raw.githubusercontent.com/alan-turing-institute/ai-rss-feeds/refs/heads/main/feeds/anthropic-research.xml
+  url: https://cdn.jsdelivr.net/gh/alan-turing-institute/ai-rss-feeds@main/feeds/anthropic-research.xml
   type: rss
   language: en
   enabled: true

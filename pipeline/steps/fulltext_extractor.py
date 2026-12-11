@@ -703,6 +703,49 @@ def _fallback_extract_text(html_text: str) -> str:
     return html.unescape(text)
 
 
+def _custom_extract_pair(html_text: str, base_url: str = "",
+                         title: str = "") -> tuple[str, str]:
+    """一次解析 DOM，同时产出纯文本与结构化 HTML。
+
+    旧链路 ``extract_text_from_html`` 与 ``_custom_content_html`` 各自
+    BeautifulSoup(html_text, "lxml") 一遍；同一篇文章因此建两棵树。
+    这里共用同一个已去噪容器：先读文本（只读），再清开头元信息并序列化
+    HTML（此步会改动容器，所以放在文本之后）。
+    """
+    text = ""
+    content_html = ""
+    try:
+        soup = BeautifulSoup(html_text, 'lxml')
+        _prepare_pre_blocks(soup)
+        # 先在**未去噪**的树上定位正文，用它给去噪过程划保护圈
+        guarded = _locate_content(soup)
+        _remove_boilerplate_elements(soup, _protected_ids(guarded))
+        # 去噪后再定位一次；失败则回退到保护圈那次的结果
+        container = _locate_content(soup) or guarded or soup
+        try:
+            text = _extract_block_text(container)
+        except Exception:
+            text = ""
+
+        html_container = (container if container is not soup
+                          else (soup.body or soup))
+        try:
+            _clean_leading_blocks(html_container, title)
+        except Exception:
+            pass
+        try:
+            content_html = sanitize_fragment(str(html_container), base_url)
+        except Exception:
+            content_html = ""
+    except Exception:
+        text = _fallback_extract_text(html_text)
+
+    if text:
+        text = _SPACE_RE.sub(' ', text)
+        text = _clean_noise_lines(text)
+    return text, content_html
+
+
 def extract_text_from_html(html_text: str) -> str:
     """从 HTML 中提取正文，自动去除导航/广告/版权等噪音
 
@@ -715,24 +758,7 @@ def extract_text_from_html(html_text: str) -> str:
     """
     if not html_text:
         return ""
-
-    try:
-        soup = BeautifulSoup(html_text, 'lxml')
-        _prepare_pre_blocks(soup)
-        # 先在**未去噪**的树上定位正文，用它给去噪过程划保护圈
-        guarded = _locate_content(soup)
-        _remove_boilerplate_elements(soup, _protected_ids(guarded))
-        # 去噪后再定位一次；失败则回退到保护圈那次的结果
-        container = _locate_content(soup) or guarded or soup
-        text = _extract_block_text(container)
-    except Exception:
-        text = _fallback_extract_text(html_text)
-
-    if not text:
-        return ""
-
-    text = _SPACE_RE.sub(' ', text)
-    text = _clean_noise_lines(text)
+    text, _ = _custom_extract_pair(html_text)
     return text
 
 
@@ -835,22 +861,13 @@ def _clean_leading_blocks(container, title: str = "") -> None:
 def _custom_content_html(html_text: str, base_url: str, title: str = "") -> str:
     """复用自研“定位正文 → 去模板”的结果，序列化为净化后的 HTML。
 
-    与纯文本链路共用同一套容器选择与去噪规则，保证“哪种抽取结果被信任”
-    在两个视图上口径一致；只有最后的输出形式不同（text / html）。
+    与纯文本链路共用同一套容器选择与去噪规则；实现上直接复用
+    ``_custom_extract_pair``，避免为同一次抽取再建一棵 DOM。
     """
-    try:
-        soup = BeautifulSoup(html_text, "lxml")
-        _prepare_pre_blocks(soup)
-        guarded = _locate_content(soup)
-        _remove_boilerplate_elements(soup, _protected_ids(guarded))
-        container = _locate_content(soup) or guarded or soup.body or soup
-        try:
-            _clean_leading_blocks(container, title)
-        except Exception:
-            pass
-        return sanitize_fragment(str(container), base_url)
-    except Exception:
+    if not html_text:
         return ""
+    _, content_html = _custom_extract_pair(html_text, base_url, title)
+    return content_html
 
 
 def _trafilatura_html(html_text: str, base_url: str) -> str:
@@ -874,54 +891,59 @@ def _trafilatura_html(html_text: str, base_url: str) -> str:
     return sanitize_fragment(out, base_url) if out else ""
 
 
+def extract_text_and_html_cascade(html_text: str, base_url: str = "",
+                                  title: str = "") -> tuple[str, str, str, str]:
+    """一次自研抽取，同时返回纯文本、文本策略、HTML、HTML 策略。
+
+    文本与 HTML 共用 ``_custom_extract_pair`` 的同一棵 DOM；两个级联的
+    trafilatura 第二意见仍各自按原口径判断，保持“文本信任谁、HTML 信任谁”
+    与原实现一致。
+    """
+    if not html_text:
+        return "", "custom", "", "custom"
+
+    custom_text, custom_html = _custom_extract_pair(html_text, base_url, title)
+
+    text_strategy = "custom"
+    if (_fallback_enabled()
+            and _needs_second_opinion(html_text, custom_text)):
+        rescued_text = _trafilatura_text(html_text)
+        accepted = (len(rescued_text) >= SECOND_OPINION_MIN_LEN
+                    and len(rescued_text) >= len(custom_text) * SECOND_OPINION_RATIO
+                    and not _looks_like_navigation(rescued_text))
+        if accepted:
+            custom_text = rescued_text
+            text_strategy = "trafilatura_rescue"
+
+    html_strategy = "custom"
+    custom_len = fragment_text_length(custom_html)
+    custom_blocks = count_blocks(custom_html)
+    if not (custom_len >= 300 and custom_blocks >= 3) and _fallback_enabled():
+        rescued_html = _trafilatura_html(html_text, base_url)
+        rescued_len = fragment_text_length(rescued_html)
+        if rescued_len >= 300:
+            # 文本明显更长，或长度接近但多救回至少两张图（图站常见）
+            if (rescued_len >= custom_len * 1.2
+                    or (count_images(rescued_html) >= count_images(custom_html) + 2
+                        and rescued_len >= custom_len * 0.8)):
+                custom_html = rescued_html
+                html_strategy = "trafilatura"
+
+    return custom_text, text_strategy, custom_html, html_strategy
+
+
 def extract_html_cascade(html_text: str, base_url: str = "",
                          title: str = "") -> tuple[str, str]:
-    """返回 (结构化正文 HTML, 策略标签)。
-
-    优先相信自研结果（中文站/论坛排版更稳）；只有“自研结果偏短或明显缺图”
-    且 trafilatura 结果显著更好时才采用后者——与纯文本第二意见同一思路。
-    """
-    custom = _custom_content_html(html_text, base_url, title)
-    if not html_text:
-        return custom, "custom"
-
-    custom_len = fragment_text_length(custom)
-    custom_blocks = count_blocks(custom)
-    if custom_len >= 300 and custom_blocks >= 3:
-        return custom, "custom"
-    if not _fallback_enabled():
-        return custom, "custom"
-
-    rescued = _trafilatura_html(html_text, base_url)
-    rescued_len = fragment_text_length(rescued)
-    if rescued_len < 300:
-        return custom, "custom"
-
-    # 文本明显更长，或长度接近但多救回至少两张图（图站常见）
-    if (rescued_len >= custom_len * 1.2
-            or (count_images(rescued) >= count_images(custom) + 2
-                and rescued_len >= custom_len * 0.8)):
-        return rescued, "trafilatura"
-    return custom, "custom"
+    """兼容入口：只返回 (结构化正文 HTML, 策略标签)。"""
+    _, _, content_html, html_source = extract_text_and_html_cascade(
+        html_text, base_url, title)
+    return content_html, html_source
 
 
 def extract_text_cascade(html_text: str) -> tuple[str, str]:
-    """自研抽取 + trafilatura 第二意见，返回 (正文, 策略标签)。
-
-    只有“自研结果明显偏短/偏碎，且第二意见显著更长且不像导航”时才采用
-    第二意见。这样既保留现有五层清洗的稳定性，又能兜住少数抽取失败的站点。
-    """
-    custom = extract_text_from_html(html_text)
-    if (not html_text or not _fallback_enabled()
-            or not _needs_second_opinion(html_text, custom)):
-        return custom, "custom"
-    rescued = _trafilatura_text(html_text)
-    accepted = (len(rescued) >= SECOND_OPINION_MIN_LEN
-                and len(rescued) >= len(custom) * SECOND_OPINION_RATIO
-                and not _looks_like_navigation(rescued))
-    if accepted:
-        return rescued, "trafilatura_rescue"
-    return custom, "custom"
+    """兼容入口：只返回 (正文, 策略标签)。"""
+    text, strategy, _, _ = extract_text_and_html_cascade(html_text)
+    return text, strategy
 
 
 def fetch_article_content(url: str, title: str = "") -> tuple[str | None, str, str, str, str]:
@@ -946,8 +968,8 @@ def fetch_article_content(url: str, title: str = "") -> tuple[str | None, str, s
     if "html" not in content_type.lower():
         return None, "", "skipped_content_type", "custom", "custom"
 
-    text, strategy = extract_text_cascade(resp.text)
-    content_html, html_source = extract_html_cascade(resp.text, resp.url or url, title)
+    text, strategy, content_html, html_source = extract_text_and_html_cascade(
+        resp.text, resp.url or url, title)
 
     if len(text) < 200:
         # 文本抽取失败但 HTML 成功时，用 HTML 的可见文字兜底，避免整条丢弃

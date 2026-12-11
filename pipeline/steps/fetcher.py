@@ -15,6 +15,7 @@
 """
 
 import asyncio
+import gzip
 import hashlib
 import json
 import os
@@ -28,8 +29,8 @@ import httpx
 import yaml
 
 from ..utils import (DATA_DIR, SETTINGS_PATH, SOURCES_PATH, atomic_write,
-                     atomic_write_text, load_secrets, parse_datetime_utc,
-                     utc_now_naive)
+                     atomic_write_bytes, atomic_write_text, load_secrets,
+                     parse_datetime_utc, utc_now_naive)
 
 RAW_ITEMS_PATH = DATA_DIR / "raw_items.json"
 SOURCE_HEALTH_PATH = DATA_DIR / "source_health.json"
@@ -90,6 +91,8 @@ DEFAULT_TIMEOUT = max(5.0, min(MAX_TIMEOUT, DEFAULT_TIMEOUT))
 # 多个 1~3MB 的全文 RSS 会互相挤占并集体超时，实测串行可在各自
 # 20~112 秒内完成；其他主机仍用全局 max_per_host_concurrency。
 HOST_CONCURRENCY = _FETCH_CFG.get("host_concurrency", {}) or {}
+# feed cache 可选 gzip：默认开启，旧 .xml 缓存仍可读；关闭后新写入 .xml。
+FEED_CACHE_GZIP = bool(_FETCH_CFG.get("feed_cache_gzip", True))
 
 
 def _host_limit(host: str) -> int:
@@ -376,8 +379,7 @@ def _conditional_headers(health: dict | None, name: str) -> dict:
     该源会在后续每轮都“成功但零内容”。
     """
     try:
-        cache = _feed_cache_path(name)
-        if not cache.exists() or cache.stat().st_size == 0:
+        if not _has_feed_cache(name):
             return {}
     except OSError:
         return {}
@@ -390,28 +392,94 @@ def _conditional_headers(health: dict | None, name: str) -> dict:
     return headers
 
 
-def _feed_cache_path(name: str):
+def _feed_cache_path(name: str, compressed: bool | None = None):
+    digest = hashlib.sha256(name.encode("utf-8")).hexdigest()[:16]
+    use_gzip = FEED_CACHE_GZIP if compressed is None else compressed
+    suffix = ".xml.gz" if use_gzip else ".xml"
+    return FEED_CACHE_DIR / f"{digest}{suffix}"
+
+
+def _legacy_feed_cache_path(name: str):
     digest = hashlib.sha256(name.encode("utf-8")).hexdigest()[:16]
     return FEED_CACHE_DIR / f"{digest}.xml"
+
+
+def _feed_cache_candidates(name: str) -> list:
+    """当前配置优先，另一个后缀作为兼容回退（切换开关后仍可读旧缓存）。"""
+    compressed = _feed_cache_path(name, compressed=True)
+    plain = _feed_cache_path(name, compressed=False)
+    return [compressed, plain] if FEED_CACHE_GZIP else [plain, compressed]
+
+
+def _has_feed_cache(name: str) -> bool:
+    for path in _feed_cache_candidates(name):
+        try:
+            if path.exists() and path.stat().st_size > 0:
+                return True
+        except OSError:
+            continue
+    return False
 
 
 def _write_feed_cache(name: str, text: str) -> None:
     if not text:
         return
     try:
-        atomic_write_text(_feed_cache_path(name), text)
+        if FEED_CACHE_GZIP:
+            path = _feed_cache_path(name, compressed=True)
+            atomic_write_bytes(path, gzip.compress(text.encode("utf-8"), compresslevel=6))
+            # 迁移后清掉旧明文缓存，避免同一信源长期占两份
+            legacy = _legacy_feed_cache_path(name)
+            if legacy != path:
+                try:
+                    legacy.unlink(missing_ok=True)
+                except OSError:
+                    pass
+        else:
+            atomic_write_text(_feed_cache_path(name, compressed=False), text)
     except Exception as e:
         print(f"  [FETCH] 缓存写入失败（不影响本轮）: {name}: {e}")
 
 
 def _read_feed_cache(name: str) -> str:
-    path = _feed_cache_path(name)
-    try:
-        if path.exists():
-            return path.read_text(encoding="utf-8")
-    except Exception as e:
-        print(f"  [FETCH] 缓存读取失败（按未变更处理）: {name}: {e}")
+    for path in _feed_cache_candidates(name):
+        try:
+            if not path.exists():
+                continue
+            raw = path.read_bytes()
+            if path.suffix == ".gz":
+                return gzip.decompress(raw).decode("utf-8")
+            return raw.decode("utf-8")
+        except Exception as e:
+            print(f"  [FETCH] 缓存读取失败（按未变更处理）: {name}: {e}")
+            return ""
     return ""
+
+
+def _migrate_feed_cache_to_gzip() -> int:
+    """把已有明文 .xml 缓存批量转成 .xml.gz，返回迁移数量。
+
+    缓存文件名是源名哈希，不需要反查源名；新旧文件同时存在时按 mtime
+    保留更新的那份，避免用旧明文覆盖新 gzip。
+    """
+    if not FEED_CACHE_GZIP or not FEED_CACHE_DIR.is_dir():
+        return 0
+    migrated = 0
+    for plain in FEED_CACHE_DIR.glob("*.xml"):
+        target = plain.with_suffix(".xml.gz")
+        try:
+            if target.exists() and target.stat().st_mtime >= plain.stat().st_mtime:
+                plain.unlink(missing_ok=True)
+                continue
+            text = plain.read_text(encoding="utf-8")
+            atomic_write_bytes(target, gzip.compress(text.encode("utf-8"), compresslevel=6))
+            plain.unlink(missing_ok=True)
+            migrated += 1
+        except Exception as e:
+            print(f"  [FETCH] 缓存迁移失败（保留明文）: {plain.name}: {e}")
+    if migrated:
+        print(f"[FETCHER] feed cache 已迁移 {migrated} 个明文缓存为 gzip")
+    return migrated
 
 
 def _success_result(source: dict, url: str, resp, name: str) -> dict:
@@ -702,6 +770,7 @@ async def fetch_all() -> list[dict]:
 
     all_sources = [s for s in config["sources"] if s.get("enabled", True)]
 
+    _migrate_feed_cache_to_gzip()
     health = _load_health()
     round_no = _next_round(health)
 
@@ -799,10 +868,9 @@ async def fetch_all() -> list[dict]:
         text = r.get("xml_text") or ""
         if not name or not text:
             continue
-        cache = _feed_cache_path(name)
-        if not cache.exists() or cache.stat().st_size == 0:
+        if not _has_feed_cache(name):
             _write_feed_cache(name, text)
-        if cache.exists() and cache.stat().st_size > 0:
+        if _has_feed_cache(name):
             r["xml_text"] = ""
     atomic_write(RAW_ITEMS_PATH, results, indent=2)
 

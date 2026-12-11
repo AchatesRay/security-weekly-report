@@ -29,6 +29,9 @@
 | `tests/test_config_sources_form.py` | 后台信源表单保存保留扩展字段 | 是 |
 | `tests/test_api_server.py` | 公网 API 只放收藏/标注、配置后台仍可用 | 是 |
 | `tests/test_config_cli.py` | 本机配置 CLI 改字段不丢扩展内容 | 是 |
+| `tests/test_feed_cache.py` | feed cache gzip 往返、旧明文兼容与批量迁移 | 是 |
+| `tests/test_safe_get_timeout.py` | DNS 解析与整体请求硬超时（不可达域名不再阻塞数十秒） | 是 |
+| `tests/test_fulltext_extract.py` | 正文文本与 HTML 共用一次解析的契约 | 是 |
 | `scripts/classification_regression.py` | 改为默认读冻结样本、缺样本即失败、阈值 88% | 是（修改） |
 | `scripts/summary_regression.py` | 逐条比对摘要文本与 `ai_summary_kind`，不一致即失败 | 是 |
 
@@ -125,7 +128,7 @@ O1 从“阻塞项”降为“下一次生产运行复核项”：生产首跑�
 | G0-1 | `scoring_golden_test.py` 通过 | 通过（HEAD） |
 | G0-2 | 分类回归 50/50 覆盖且 ≥88% | 通过（44/50） |
 | G0-3 | 重放与 `replay_2026-12-10_manifest.json` 无条目差异 | 通过（连续重放两次一致；仅 `meta.updated` 告警） |
-| G0-4 | `python -m unittest tests.test_report_diff tests.test_fetcher_schedule tests.test_config_sources_form tests.test_api_server tests.test_config_cli -v` 全绿 | 通过（20 项；本地缺 httpx/bs4 时 7 项自动跳过，远端 venv 全跑） |
+| G0-4 | `python -m unittest tests.test_report_diff tests.test_fetcher_schedule tests.test_config_sources_form tests.test_api_server tests.test_config_cli tests.test_feed_cache tests.test_safe_get_timeout tests.test_fulltext_extract -v` 全绿 | 通过（26 项；本地缺 httpx/bs4 时部分自动跳过，远端 venv 全跑） |
 | G0-5 | 线上 manifest 与重放的 3 条差异已解释/关闭（O1） | 有条件通过：审计链路自洽；历史差异无法复现，生产首跑复核 |
 | G0-6 | 阶段 0 未写生产代码/数据 | 通过（生产只读快照；重放在隔离目录） |
 | G0-7 | 摘要回归 75/75 一致 | 通过（阶段 1 剥离 LLM 分支前建立） |
