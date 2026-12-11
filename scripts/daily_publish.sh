@@ -80,4 +80,4 @@ PYEOF
 )"
 
 echo "✅ 日更完成 ${STAMP} 用时 $((SECONDS - START))s 窗口条目 ${COUNT} 条"
-echo "   桌面 https://book.leich.top:8090/cybersec_report.html"
+echo "   桌面 https://www.leich.top:8090/cybersec_report.html"

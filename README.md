@@ -38,7 +38,7 @@ python app.py server 8090
 python app.py api 8093
 
 # 生产环境管理后台：安全馆登录后直接访问
-#     https://book.leich.top:8090/admin/
+#     https://www.leich.top:8090/admin/
 # 后端只监听服务器回环 127.0.0.1:8094，由 Caddy 的 /admin/* 转发；
 # 登录统一由 hub-auth 负责，不再单独弹出后台 Basic Auth。
 
