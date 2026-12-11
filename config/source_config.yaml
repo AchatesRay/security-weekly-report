@@ -359,12 +359,16 @@ sources:
   schedule: weekly
 - name: Zero Day Initiative
   group: 安全厂商
-  # 2026-12-11 修正：/rss/ 已返回 HTML；/rss/published/ 实测 200 条 XML
+  # 2026-12-11 修正：/rss/ 已返回 HTML；/rss/published/ 实测 200 条 XML。
+  # published feed 全是 ZDI-xx-xxxx 漏洞通告，按选文口径（漏洞通告/补丁/复现
+  # 直接丢弃）在源级过滤；保留源配置观察后续是否出现研究文章。
   url: https://www.zerodayinitiative.com/rss/published/
   type: rss
   language: en
   enabled: true
   schedule: weekly
+  title_exclude:
+    - '^ZDI-\d{2}-\d{4}'
 - name: 先知安全社区
   group: 国内信源
   # 2026-11-14 改为列表页抓取（原 https://xz.aliyun.com/feed 实测可访问，

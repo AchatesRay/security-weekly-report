@@ -466,6 +466,8 @@ python scripts/report_diff.py compare `
 > `/wp-json/wp/v2/posts?per_page=20` + `type: api` + `api_platform: wordpress`
 > （如绿盟科技博客），由"wordpress"解析器把 REST JSON 转成统一条目。
 > **逐源 UA**：`user_agent` 在首轮请求即生效，不会等到失败重试才换 UA。
+> ZDI 的 `/rss/published/` 能正常抓取，但内容全是 `ZDI-xx-xxxx` 漏洞通告，
+> 按选文口径用 `title_exclude: ['^ZDI-\d{2}-\d{4}']` 在解析阶段过滤。
 
 ### 设置 (`config/settings.json`)
 
