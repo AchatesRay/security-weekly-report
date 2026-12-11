@@ -41,9 +41,11 @@
      以及**同一行内连续重复短语**的收敛（论坛登录墙提示会在一行里重复十遍）。
 """
 
+import base64
 import html
 import json
 import re
+import urllib.parse
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
@@ -119,6 +121,9 @@ _CONTENT_SELECTORS = (
     '[class*="detail-content"]', '[class*="news-content"]', '[class*="art-content"]',
     '[id*="article-body"]', '[id*="article-content"]', '[id*="post-content"]',
     '[id*="entry-content"]', '[id*="main-content"]', '[id*="content-main"]',
+    # 论坛帖子正文（XiunoBBS / 看雪）：<main> 会把作者卡、相关文章、
+    # 赞赏记录、页脚一起包进来，必须靠内层正文类名收敛。
+    '[class*="message_rich_type"]',
 )
 
 # ── 需要从 DOM 中移除的非正文元素（CSS 选择器） ─────────────────
@@ -126,7 +131,8 @@ _CONTENT_SELECTORS = (
 #   * 不用 [class*="sidebar"]：WordPress 会给 <body> 加 "no-sidebar"、
 #     CrowdStrike 用 "container-wp--no-sidebar"，命中后整页正文被删
 #   * 不用 [class*="search"] / [class*="comment"]：会误匹配 "research" / "commentary"
-#   * 不删 textarea：Discuz（看雪论坛）的正文就存在隐藏 textarea 里
+#   * 不删 textarea：Discuz 的正文就存在隐藏 textarea 里；看雪 markdown 帖
+#     同时有渲染后的 div 时才删 textarea（见 _custom_extract_pair）
 _BOILERPLATE_SELECTORS = [
     'nav', 'footer', 'aside',
     '.nav', '.navbar', '.navigation', '.menu', '.topbar', '.header-bar', '.top-nav',
@@ -174,6 +180,8 @@ _BOILERPLATE_SELECTORS = [
     '[class*="rating"]', '[class*="vote"]', '[class*="reaction"]',
     '[class*="site-header"]', '[class*="main-nav"]', '[class*="primary-menu"]',
     '[class*="menu-item"]', '[class*="site-nav"]',
+    # 论坛帖子尾部广告（XiunoBBS 用 bbs_thread 标记站内推广帖）
+    '[class*="bbs_thread"]',
     'script', 'style', 'noscript', 'template',
 ]
 
@@ -225,6 +233,10 @@ def _compile_selector_rules(selectors):
 _MIN_CONTENT_LEN = 200
 # 视为"同一量级"的文本量比例：保留全部正文的前提下取最紧凑容器
 _NEAR_MAX_RATIO = 0.90
+# 内层正文占语义容器（main/article）的最低比例：达到才以内层为准。
+# 论坛/资讯站的 <main> 常同时包住正文、评论与侧栏；正文不足六成时
+# 仍保留外层，避免把评论多的页面误裁。
+_INNER_BODY_RATIO = 0.60
 
 
 # ── 正文定位 ──────────────────────────────────────────────────
@@ -278,9 +290,18 @@ def _pick_container(candidates, min_len: int = _MIN_CONTENT_LEN,
 def _locate_content(soup: BeautifulSoup):
     """定位正文容器，返回元素或 None"""
     # 第 1 层：语义标签（article / main / role=main / itemprop）
-    best = _pick_container(soup.select(", ".join(_SEMANTIC_SELECTORS)))
-    if best is not None:
-        return best
+    semantic = _pick_container(soup.select(", ".join(_SEMANTIC_SELECTORS)))
+    if semantic is not None:
+        # 语义标签经常把评论/侧栏一起包住（看雪 <main> 就是典型）。若内部
+        # 存在明确的正文类名容器且文本量占主体，则以内层为准。
+        inner = _pick_container(soup.select(", ".join(_CONTENT_SELECTORS)))
+        if (inner is not None and inner is not semantic
+                and semantic in inner.parents):
+            sem_len = len(semantic.get_text(' ', strip=True))
+            inner_len = len(inner.get_text(' ', strip=True))
+            if sem_len and inner_len >= sem_len * _INNER_BODY_RATIO:
+                return inner
+        return semantic
 
     # 第 2 层：常见正文类名
     best = _pick_container(soup.select(", ".join(_CONTENT_SELECTORS)))
@@ -459,6 +480,11 @@ _LINE_NOISE_PATTERNS = [
     re.compile(r'^\d{1,2}\s+[A-Z][a-z]{2,8}\s+\d{4}$'),              # 1 October 2026
     re.compile(r'^\d+\s*(?:秒|分钟|小时|天|周|个月|月|年)前$'),
     re.compile(r'^(?:发表于|发布于|更新于|最后更新)\s*[:：]?[^\n]{0,30}$'),
+    # 论坛编辑备注 / 附件栏（块级拆行后逐行过滤的兜底）
+    re.compile(r'^(?:最后于|本帖最后由|本文最后由|编辑于)\s*[^\n]{0,40}$'),
+    re.compile(r'^被[^\n]{0,32}编辑(?:[，,]\s*原因[:：][^\n]{0,40})?$'),
+    re.compile(r'^[，,]\s*原因[:：][^\n]{0,40}$'),
+    re.compile(r'^上传的附件[:：][^\n]{0,120}$'),
     # 裸域名
     re.compile(r'^(?:[\w-]+\.)+(?:com|org|net|cn|io|ai|dev|gov|edu|co|me|xyz|info|'
                r'uk|de|jp|fr|ru|tv|news|blog|app|site)$', re.IGNORECASE),
@@ -703,6 +729,141 @@ def _fallback_extract_text(html_text: str) -> str:
     return html.unescape(text)
 
 
+# ── 看雪链接解码 ──────────────────────────────────────────────
+# 看雪把正文里的链接写成 <mark class="encrypted">密文</mark>，由页面 JS
+# （plugin/link/kx_url_decrypt.js + xiuno.js 的 xn.urldecode）在浏览器里
+# 还原。爬虫不执行 JS，这里按同一算法还原，否则读者看到的是乱码串。
+_KX_URL_PAIRS = {
+    'K9': 'a', 'L8': 'b', 'M7': 'c', 'N6': 'd', 'P5': 'e', 'Q4': 'f',
+    'R3': 'g', 'S2': 'h', 'T1': 'i', 'U0': 'j', 'V1': 'k', 'W2': 'l',
+    'X3': 'm', 'Y4': 'n', 'Z5': 'o', 'A6': 'p', 'B7': 'q', 'C8': 'r',
+    'D9': 's', 'E0': 't', 'F1': 'u', 'G2': 'v', 'H3': 'w', 'I4': 'x',
+    'J5': 'y', 'K6': 'z', 'l9': 'A', 'm8': 'B', 'n7': 'C', 'o6': 'D',
+    'p5': 'E', 'q4': 'F', 'r3': 'G', 's2': 'H', 't1': 'I', 'u0': 'J',
+    'v1': 'K', 'w2': 'L', 'x3': 'M', 'y4': 'N', 'z5': 'O', 'a6': 'P',
+    'b7': 'Q', 'c8': 'R', 'd9': 'S', 'e0': 'T', 'f1': 'U', 'g2': 'V',
+    'h3': 'W', 'i4': 'X', 'j5': 'Y', 'k6': 'Z', '@1': '0', '#2': '1',
+    '$3': '2', '%4': '3', '^5': '4', '&6': '5', '*7': '6', '(8': '7',
+    ')9': '8', '!0': '9', '-_': '+', '|~': '/', '`.': '=',
+}
+
+
+def _kx_url_decrypt(value: str) -> str:
+    """复现看雪 kx_url_decrypt + xn.urldecode；失败时原样返回。"""
+    try:
+        if 'http://' in value or 'https://' in value or 'www.' in value:
+            return value
+        encoded = value[3:]  # 前 3 位是 salt
+        for key in sorted(_KX_URL_PAIRS, key=len, reverse=True):
+            encoded = encoded.replace(key, _KX_URL_PAIRS[key])
+        while len(encoded) % 4:
+            encoded += '='
+        encoded = ''.join(ch for ch in encoded
+                          if ch.isalnum() or ch in '+/=')
+        raw = base64.b64decode(encoded).decode('utf-8', 'replace')
+        # xn.urldecode：下划线即百分号，再做一次 URL 解码
+        return urllib.parse.unquote(raw.replace('_', '%'))
+    except Exception:
+        return value
+
+
+def _decode_encrypted_links(soup) -> None:
+    """把看雪的加密链接还原成可点击链接。
+
+    看雪有两种写法：``<a href="elink@<密文>">`` 的外层包装，以及
+    ``<mark class="encrypted">密文</mark>``（markdown 页会两层都套）。
+    只接受解码后为 http(s) 的结果，其余保持原样，避免误改正文。
+    """
+    for anchor in list(soup.find_all('a', href=True)):
+        href = anchor.get('href', '')
+        if not href.startswith('elink@'):
+            continue
+        url = _kx_url_decrypt(href[len('elink@'):].strip())
+        if not url.lower().startswith(('http://', 'https://')):
+            continue
+        anchor['href'] = url
+        # 锚文本也是密文时一并换掉（此时 mark 会被一起移除，不会嵌套 <a>）
+        anchor_text = anchor.get_text('', strip=False).strip()
+        if len(anchor_text) >= 20 and not re.search(r'\s', anchor_text):
+            anchor.string = url
+
+    for mark in soup.find_all('mark', class_='encrypted'):
+        raw = mark.get_text('', strip=False).strip()
+        if len(raw) < 20 or re.search(r'\s', raw):
+            continue
+        url = _kx_url_decrypt(raw)
+        if not url.lower().startswith(('http://', 'https://')):
+            continue
+        parent = mark.find_parent('a')
+        if parent is not None and parent.get('href', '').lower().startswith(
+                ('http://', 'https://')):
+            # 外层 <a> 已经指向真实地址，mark 只改文本，避免嵌套 <a>
+            mark.replace_with(url)
+        else:
+            link = soup.new_tag('a', href=url)
+            link.string = url
+            mark.replace_with(link)
+
+    # 代码块/纯文本里的密文没有 <mark> 包裹（作者把 URL 写在 <pre> 里时，
+    # 论坛编辑器也会加密）。按“超长无空格 token”识别，解码成功才替换。
+    for node in soup.find_all(string=True):
+        text = str(node)
+        if 'K9s2c8' not in text and 'Q4x3' not in text:
+            continue
+        replaced = _CIPHER_TOKEN_RE.sub(_decode_cipher_token, text)
+        if replaced != text:
+            node.replace_with(replaced)
+
+
+# ── 论坛帖子尾部固定铬块 ──────────────────────────────────────
+# 典型："最后于 2026-9-27 20:37 被wx_欧西编辑，原因："、"上传的附件："。
+# 它们在正文容器内部，但不是文章内容；块级文本拆行后会被当成多行短句，
+# 行级过滤器很难稳住，所以在 DOM 层直接删。
+# 看雪密文的特征：以 K9s2c8 / Q4x3 开头、无空格的长 token。
+_CIPHER_TOKEN_RE = re.compile(r"[A-Za-z0-9@#$%^&*()!_|~`.-]{30,}")
+
+
+def _decode_cipher_token(match) -> str:
+    raw = match.group(0)
+    url = _kx_url_decrypt(raw)
+    if url != raw and url.lower().startswith(('http://', 'https://')):
+        return url
+    return raw
+
+
+_CHROME_BLOCK_RE = re.compile(
+    r'^(?:'
+    r'(?:最后于|本帖最后由|本文最后由|编辑于)[^\n]{0,60}(?:被[^\n]{0,32}编辑)?'
+    r'(?:[，,]\s*原因[:：][^\n]{0,60})?'
+    r'|被[^\n]{0,32}编辑(?:[，,]\s*原因[:：][^\n]{0,60})?'
+    r'|[，,]\s*原因[:：][^\n]{0,60}'
+    r'|上传的附件[:：][^\n]{0,120}'
+    r')$'
+)
+
+
+def _clean_chrome_blocks(container) -> None:
+    """删掉正文容器里任何位置的固定铬块，并清掉尾部空块/孤立 <br>。"""
+    for elem in list(container.find_all(['div', 'p', 'fieldset', 'section'])):
+        if elem.parent is None:
+            continue
+        text = re.sub(r'\s+', ' ', elem.get_text(' ', strip=True)).strip()
+        if 0 < len(text) <= 200 and _CHROME_BLOCK_RE.match(text):
+            elem.decompose()
+    for child in reversed(list(container.children)):
+        if isinstance(child, NavigableString):
+            if not str(child).strip():
+                child.extract()
+            continue
+        if not isinstance(child, Tag):
+            continue
+        text = re.sub(r'\s+', ' ', child.get_text(' ', strip=True)).strip()
+        if not text and not child.find(['img', 'pre', 'table', 'figure']):
+            child.decompose()
+            continue
+        break
+
+
 def _custom_extract_pair(html_text: str, base_url: str = "",
                          title: str = "") -> tuple[str, str]:
     """一次解析 DOM，同时产出纯文本与结构化 HTML。
@@ -717,18 +878,32 @@ def _custom_extract_pair(html_text: str, base_url: str = "",
     try:
         soup = BeautifulSoup(html_text, 'lxml')
         _prepare_pre_blocks(soup)
+        _decode_encrypted_links(soup)
         # 先在**未去噪**的树上定位正文，用它给去噪过程划保护圈
         guarded = _locate_content(soup)
         _remove_boilerplate_elements(soup, _protected_ids(guarded))
         # 去噪后再定位一次；失败则回退到保护圈那次的结果
         container = _locate_content(soup) or guarded or soup
+        # XiunoBBS（看雪等）的 markdown 帖会把正文同时放隐藏 textarea
+        # （Markdown 源）和渲染后的 div。有渲染版时以渲染版为准，否则
+        # 同一段正文会在纯文本里出现两遍。
+        rendered = container.select_one('div.js-message-html')
+        if (rendered is not None and container.find('textarea') is not None
+                and len(rendered.get_text(strip=True)) >= 100):
+            for textarea in container.find_all('textarea'):
+                textarea.decompose()
+            container = rendered
+        html_container = (container if container is not soup
+                          else (soup.body or soup))
+        try:
+            _clean_chrome_blocks(html_container)
+        except Exception:
+            pass
         try:
             text = _extract_block_text(container)
         except Exception:
             text = ""
 
-        html_container = (container if container is not soup
-                          else (soup.body or soup))
         try:
             _clean_leading_blocks(html_container, title)
         except Exception:

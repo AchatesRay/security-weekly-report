@@ -21,6 +21,85 @@ HTML = """<!doctype html><html><body>
 </body></html>"""
 
 
+# 看雪 293061 的真实密文（前 3 位是 salt，其余是编码后的 base64）
+KX_CIPHER = (
+    'b01K9s2c8@1M7s2y4Q4x3@1q4Q4x3V1k6Q4x3V1k6Y4K9i4c8Z5N6h3u0Q4x3X3g2U0L8$3#2'
+    'Q4x3V1j5I4L8%4g2^5K9h3I4A6M7$3W2Q4x3V1k6S2K9g2)9J5k6s2y4W2j5%4g2J5K9i4c8&6i4K6u0V1'
+    'j5h3N6W2L8Y4c8Q4x3X3c8H3L8r3q4@1k6X3!0J5L8i4j5@1y4g2)9J5k6e0l9`.'
+)
+KX_BODY = KX_CIPHER[3:]
+KX_URL = 'https://github.com/1ouxilisi/ai-security-agent-platformv45.0'
+
+KANXUE_HTML = f"""<!doctype html><html><body>
+<main id="body">
+  <div class="container">
+    <ol class="breadcrumb"><li>社区</li><li>AI 助力安全</li></ol>
+    <div class="row mx-0">
+      <div class="col-12 col-lg-9">
+        <div class="left_content">
+          <div class="card message_card"><div class="card-body">
+            <div class="d-none d-lg-block">[原创]测试帖子 发表于 2026-9-26 21:07</div>
+            <div class="message message_rich_type">
+              <h2>前言</h2>
+              <p>这是一段足够长的真实正文，用来验证论坛帖子容器能够被正确识别，并且不会把右侧作者卡、相关文章、页脚和赞赏记录一起吞进正文。</p>
+              <p>第二段继续说明问题：帖子尾部还有编辑备注、附件栏与站内推广链接，它们都属于站点模板，不应该出现在文章正文里。这段文字故意写长一些，确保正文容器达到最小文本量要求。</p>
+              <p>项目开源地址：<a href="elink@915{KX_BODY}"><mark class="encrypted">05f{KX_BODY}</mark></a></p>
+            </div>
+          </div></div>
+          <div class="card p-1">最新回复 ( 0 ) 游客 登录 | 注册 方可回帖</div>
+          <a class="btn btn-secondary xn-back">返回</a>
+        </div>
+      </div>
+      <div class="col-lg-3">
+        <div class="right_content">
+          wx_欧西 16 发帖 2 回帖 RANK 关注 私信
+          <div class="card">他的文章 <a href="/t1">相关文章一</a><a href="/t2">相关文章二</a></div>
+          <div class="card">关于我们 联系我们 企业服务 看雪公众号</div>
+        </div>
+      </div>
+    </div>
+  </div>
+</main>
+</body></html>"""
+
+KANXUE_MARKDOWN_HTML = """<!doctype html><html><body>
+<main><div class="container"><div class="message markdown-body">
+  <textarea class="d-none js-message-markdown"># 标题
+
+这是 markdown 源文里的正文段落，它不应该和渲染结果重复出现两遍。这段文字同样写长一些，确保渲染后的正文容器达到最小文本量要求。第二段继续说：论坛帖子同时保存 Markdown 源与渲染结果，抽取时只能取其中一份。第三段补充：正文长度需要达到抓取器的有效阈值，否则会被当成抽取失败。</textarea>
+  <div class="js-message-html">
+    <h1>标题</h1>
+    <p>这是 markdown 源文里的正文段落，它不应该和渲染结果重复出现两遍。这段文字同样写长一些，确保渲染后的正文容器达到最小文本量要求。第二段继续说：论坛帖子同时保存 Markdown 源与渲染结果，抽取时只能取其中一份。第三段补充：正文长度需要达到抓取器的有效阈值，否则会被当成抽取失败。</p>
+  </div>
+  <div class="text-right text-muted small font-italic">最后于 2026-9-27 20:37 被wx_欧西编辑 ，原因：</div>
+</div></div></main>
+</body></html>"""
+
+KX_CODE_CIPHER = (
+    'f29K9s2c8@1M7q4)9K6b7g2)9J5c8W2)9J5c8U0p5J5y4#2)9J5k6e0m8Q4x3X3f1H3i4K6u0W2x3g2)9K6b7e0R3H3x3o6m8'
+    'Q4x3V1k6$3x3g2)9J5c8X3y4Z5j5i4c8Q4x3V1k6U0L8$3#2H3L8r3g2@1K9h3!0F1M7H3`.`.'
+)
+KX_CODE_HTML = f"""<!doctype html><html><body>
+<main><div class="message message_rich_type">
+  <p>这是文章正文的第一段，用来验证代码块里的加密地址也能被还原，并且不影响普通段落。</p>
+  <pre>[api] API端点：{KX_CODE_CIPHER}</pre>
+</div></main>
+</body></html>"""
+
+INNER_BODY_HTML = """<!doctype html><html><body>
+<main>
+  <div class="article-body">
+    <p>这是文章正文的第一段，内容需要足够长，才能在容器候选里通过最小文本量检查，并证明内层正文优先于外层 main。</p>
+    <p>这是文章正文的第二段，评论区与侧栏应该被排除在外，不能混进文章正文里。</p>
+  </div>
+  <aside class="comments">
+    <p>评论区内容一：这条评论很长，但它不是文章正文，不应该出现在抽取结果里。</p>
+    <p>评论区内容二：这条评论也很长，同样不应该出现在抽取结果里。</p>
+  </aside>
+</main>
+</body></html>"""
+
+
 @unittest.skipUnless(HAS_DEPS, "需要安装 requirements.txt 依赖")
 class FulltextPairTest(unittest.TestCase):
     def test_text_and_html_share_one_extraction(self):
@@ -40,3 +119,49 @@ class FulltextPairTest(unittest.TestCase):
         self.assertEqual(html_source, "custom")
         self.assertEqual(text, text_only)
         self.assertEqual(content_html, html_only)
+
+    def test_kanxue_forum_chrome_and_encrypted_link(self):
+        """看雪帖子：只留正文，解码 <mark class="encrypted"> 链接。"""
+        with mock.patch.object(ft, "_fallback_enabled", return_value=False):
+            text, _, content_html, _ = ft.extract_text_and_html_cascade(
+                KANXUE_HTML, "https://bbs.kanxue.com/thread-1.htm")
+
+        self.assertIn("这是一段足够长的真实正文", text)
+        self.assertIn(KX_URL, text)
+        for noise in ("他的文章", "关于我们", "企业服务", "最新回复",
+                      "最后于", "elink@", "K9s2c8"):
+            self.assertNotIn(noise, text)
+        self.assertIn(f'<a href="{KX_URL}"', content_html)
+        self.assertNotIn("elink@", content_html)
+        self.assertNotIn("K9s2c8", content_html)
+
+    def test_kanxue_markdown_textarea_not_duplicated(self):
+        """markdown 帖的隐藏 textarea 不应与渲染后的 div 重复。"""
+        with mock.patch.object(ft, "_fallback_enabled", return_value=False):
+            text, _, content_html, _ = ft.extract_text_and_html_cascade(
+                KANXUE_MARKDOWN_HTML, "https://bbs.kanxue.com/thread-2.htm")
+
+        self.assertEqual(text.count("这是 markdown 源文里的正文段落"), 1)
+        self.assertEqual(content_html.count("这是 markdown 源文里的正文段落"), 1)
+        self.assertNotIn("最后于", text)
+        self.assertNotIn("最后于", content_html)
+
+    def test_kanxue_cipher_in_code_block(self):
+        """<pre> 代码块里的密文也要还原为可读地址。"""
+        with mock.patch.object(ft, "_fallback_enabled", return_value=False):
+            text, _, content_html, _ = ft.extract_text_and_html_cascade(
+                KX_CODE_HTML, "https://bbs.kanxue.com/thread-3.htm")
+
+        self.assertIn("http://127.0.0.1:8000/v1/chat/completions", text)
+        self.assertIn("http://127.0.0.1:8000/v1/chat/completions", content_html)
+        self.assertNotIn("K9s2c8", text)
+        self.assertNotIn("K9s2c8", content_html)
+
+    def test_inner_article_body_preferred_over_main(self):
+        """<main> 同时包正文与评论时，正文占比够大就以内层为准。"""
+        with mock.patch.object(ft, "_fallback_enabled", return_value=False):
+            text, _, _, _ = ft.extract_text_and_html_cascade(
+                INNER_BODY_HTML, "https://example.com/post")
+
+        self.assertIn("这是文章正文的第一段", text)
+        self.assertNotIn("评论区内容一", text)
