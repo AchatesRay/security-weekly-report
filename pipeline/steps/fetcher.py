@@ -534,6 +534,13 @@ async def fetch_feed(client: httpx.AsyncClient, source: dict,
 
     print(f"  [FETCH] {name} <- {feed_url}")
     cond_headers = _conditional_headers(health, name)
+    # 逐源 UA 覆盖：少数站点只放行特定阅读器 UA（如 Sophos / Fortinet），
+    # 且浏览器 UA 会直接超时——超时不会触发换 UA 重试，因此必须在首轮就用对。
+    source_ua = str(source.get("user_agent") or "").strip()
+    first_headers = dict(cond_headers or {})
+    if source_ua:
+        first_headers["User-Agent"] = source_ua
+        first_headers.setdefault("Accept", _RSS_ACCEPT)
 
     # 对需要跳过 SSL 验证的信源使用独立客户端（存在中间人风险，配置需谨慎）
     if not ssl_verify:
@@ -543,7 +550,7 @@ async def fetch_feed(client: httpx.AsyncClient, source: dict,
             async with httpx.AsyncClient(verify=False, headers=client.headers) as insecure_client:
                 resp = await _get(insecure_client, feed_url, timeout=timeout,
                                   total_timeout=timeout,
-                                  follow_redirects=True, headers=cond_headers or None)
+                                  follow_redirects=True, headers=first_headers or None)
                 if resp.status_code == 304:
                     return _not_modified_result(source, feed_url, resp)
                 if resp.status_code in (429, 503):
@@ -560,11 +567,11 @@ async def fetch_feed(client: httpx.AsyncClient, source: dict,
         except Exception as e:
             return _result(source, feed_url, "", str(e))
 
-    first_ua = client.headers.get("User-Agent", "")
+    first_ua = source_ua or client.headers.get("User-Agent", "")
     first_error = None
     try:
         resp = await _get(client, feed_url, timeout=timeout, total_timeout=timeout,
-                          follow_redirects=True, headers=cond_headers or None)
+                          follow_redirects=True, headers=first_headers or None)
         if resp.status_code == 304:
             return _not_modified_result(source, feed_url, resp)
         if resp.status_code in (429, 503):
@@ -641,6 +648,7 @@ async def fetch_api(client: httpx.AsyncClient, source: dict,
         "github": _fetch_github,
         "github_repo": _fetch_github_repo,
         "secrss": _fetch_secrss,
+        "wordpress": _fetch_wordpress,
     }
 
     handler = platform_handlers.get(platform)
@@ -754,6 +762,23 @@ async def _fetch_secrss(client, source, platform):
     resp = await _get(client, url, timeout=_source_timeout(source),
                       total_timeout=_source_timeout(source),
                       follow_redirects=True)
+    resp.raise_for_status()
+    return _result(source, url, _truncate(resp.text, source["name"]), None,
+                   rtype="api", platform=platform)
+
+
+async def _fetch_wordpress(client, source, platform):
+    """WordPress REST API：基本 GET，显式要求 JSON。
+
+    部分站点（2026-12-11 实测：绿盟科技博客）的 RSS 被 WAF 拦截，
+    但 /wp-json/wp/v2/posts 仍可访问；单独给一个 handler 避免落到
+    “无可用 api_platform”的通用分支。
+    """
+    url = source["url"]
+    resp = await _get(client, url, timeout=_source_timeout(source),
+                      total_timeout=_source_timeout(source),
+                      follow_redirects=True,
+                      headers={"Accept": "application/json"})
     resp.raise_for_status()
     return _result(source, url, _truncate(resp.text, source["name"]), None,
                    rtype="api", platform=platform)

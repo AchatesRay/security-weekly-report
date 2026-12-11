@@ -416,10 +416,53 @@ API_PARSERS = {
     "GitHub Security Trending": parse_api_github,
 }
 
+def parse_api_wordpress(source_info: dict, raw_text: str) -> list[dict]:
+    """解析 WordPress REST API /wp-json/wp/v2/posts 返回的 JSON 列表。
+
+    用于官网订阅源被 WAF/改版拦截、但 WP REST API 仍可访问的站点
+    （2026-12-11 实测：绿盟科技博客）。
+    """
+    try:
+        data = json.loads(raw_text)
+    except json.JSONDecodeError:
+        return []
+    if not isinstance(data, list):
+        return []
+
+    items = []
+    for post in data:
+        if not isinstance(post, dict):
+            continue
+        title_node = post.get("title") or {}
+        title = strip_html(title_node.get("rendered", "") if isinstance(title_node, dict)
+                           else str(title_node))
+        if not title:
+            continue
+        excerpt_node = post.get("excerpt") or {}
+        summary = strip_html(excerpt_node.get("rendered", "") if isinstance(excerpt_node, dict)
+                             else str(excerpt_node))
+        published = post.get("date_gmt") or post.get("date") or ""
+        # date_gmt 是 UTC 但不带时区后缀，补 Z 让下游按 UTC 归一。
+        if published and "T" in published and not published.endswith("Z"):
+            published += "Z"
+        items.append({
+            "title": title,
+            "url": post.get("link", ""),
+            "summary": summary,
+            "published_date": published,
+            "source_name": source_info["source_name"],
+            "language": source_info["language"],
+            "source_type": "WordPress API",
+            "parse_time": datetime.now().isoformat(),
+        })
+    return items
+
+
 # api_platform -> parser 映射（用于 github_repo 等平台级分发）
 API_PLATFORM_PARSERS = {
     "github_repo": parse_api_github_repo,
     "secrss": parse_api_secrss,
+    "wordpress": parse_api_wordpress,
 }
 
 

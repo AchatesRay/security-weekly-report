@@ -17,10 +17,11 @@ sources:
   enabled: true
 - name: Acunetix Blog
   group: 安全厂商
+  # 2026-12-11 停用：最新文章停在 2026-09
   url: https://www.acunetix.com/blog/feed
   type: rss
   language: en
-  enabled: true
+  enabled: false
   schedule: weekly
 - name: Anthropic Research
   group: AI厂商
@@ -73,10 +74,11 @@ sources:
   enabled: true
 - name: DFIR Report
   group: 安全厂商
+  # 2026-12-11 停用：最新文章停在 2026-08
   url: https://thedfirreport.com/feed
   type: rss
   language: en
-  enabled: true
+  enabled: false
   schedule: weekly
 - name: ESET WeLiveSecurity
   group: 安全厂商
@@ -99,17 +101,21 @@ sources:
   schedule: weekly
 - name: Fortinet Blog
   group: 安全厂商
+  # 2026-12-11 修正：浏览器 UA 返回 HTML，阅读器 UA 返回 XML
   url: https://feeds.fortinet.com/fortinet/blogs
   type: rss
   language: en
   enabled: true
   schedule: weekly
+  user_agent: "FeedFetcher-Google; (+http://www.google.com/feedfetcher.html)"
 - name: FreeBuf
   group: 国内信源
+  # 2026-12-11 停用：全站被阿里云 WAF 拦截，feed/首页均返回 16KB 拦截页，
+  # 换 UA 无效；保留记录，待 WAF 放行后再评估。
   url: https://www.freebuf.com/feed
   type: rss
   language: zh
-  enabled: true
+  enabled: false
   schedule: weekly
 - name: GitHub Security Lab
   group: 开发者社区
@@ -139,11 +145,19 @@ sources:
   enabled: true
 - name: IAPP
   group: 开发者社区
-  url: https://iapp.org/rss/
-  type: rss
+  # 2026-12-11 修正：/rss/ 返回 HTML，官方已无可用 RSS；改抓 /news 列表页
+  url: https://iapp.org/news/
+  type: scraper
   language: en
   enabled: true
   schedule: weekly
+  scraper_config:
+    article_selector: "div[data-testid='articleCard']"
+    title_selector: "a h3"
+    summary_selector: ""
+    date_selector: "p"
+    link_selector: "a[href^='/news/a/']"
+    link_base: "https://iapp.org"
 - name: Infosecurity Magazine
   group: 安全媒体
   url: https://www.infosecurity-magazine.com/rss/news/
@@ -165,10 +179,11 @@ sources:
   schedule: weekly
 - name: MSRC
   group: 安全厂商
+  # 2026-12-11 停用：RSS 最新文章停在 2022 年，官方早已改走 MSRC 门户
   url: https://msrc.microsoft.com/feed
   type: rss
   language: en
-  enabled: true
+  enabled: false
 - name: Malwarebytes Blog
   group: 安全厂商
   url: https://blog.malwarebytes.com/feed/
@@ -201,10 +216,11 @@ sources:
   enabled: true
 - name: OWASP LLM Top 10
   group: 开发者社区
+  # 2026-12-11 停用：最新文章停在 2026-10
   url: https://genai.owasp.org/feed/
   type: rss
   language: en
-  enabled: true
+  enabled: false
   schedule: weekly
 - name: Okta Security Blog
   group: 安全厂商
@@ -287,11 +303,12 @@ sources:
   schedule: weekly
 - name: Sophos News
   group: 安全厂商
-  url: https://news.sophos.com/feed
+  # 2026-12-11 修正：站点只对 Google 阅读器 UA 返回 200，浏览器 UA 会超时
+  url: https://www.sophos.com/en-us/blog/feed
   type: rss
   language: en
-  enabled: false
-  # 2026-12-10 停用：长期失败（最近成功 2026-11-14）
+  enabled: true
+  user_agent: "FeedFetcher-Google; (+http://www.google.com/feedfetcher.html)"
 - name: The Cyber Express
   group: 安全媒体
   url: https://thecyberexpress.com/feed
@@ -300,18 +317,27 @@ sources:
   enabled: true
 - name: Threatpost
   group: 安全媒体
+  # 2026-12-11 停用：站点 2022 年已停更，feed 不再有新文章
   url: https://threatpost.com/feed/
   type: rss
   language: en
-  enabled: true
+  enabled: false
   schedule: weekly
 - name: Trend Micro Research
   group: 安全厂商
-  url: https://www.trendmicro.com/rss/
-  type: rss
+  # 2026-12-11 修正：/rss/ 返回 HTML（阅读器 UA 403）；改抓 research 列表页
+  url: https://www.trendmicro.com/en_us/research.html
+  type: scraper
   language: en
   enabled: true
   schedule: weekly
+  scraper_config:
+    article_selector: "article"
+    title_selector: "h3.heading a"
+    summary_selector: "p.description"
+    date_selector: "div.properties span:last-child"
+    link_selector: "h3.heading a"
+    link_base: "https://www.trendmicro.com"
 - name: Unit 42
   group: 安全厂商
   url: https://unit42.paloaltonetworks.com/feed/
@@ -333,7 +359,8 @@ sources:
   schedule: weekly
 - name: Zero Day Initiative
   group: 安全厂商
-  url: https://www.zerodayinitiative.com/rss/
+  # 2026-12-11 修正：/rss/ 已返回 HTML；/rss/published/ 实测 200 条 XML
+  url: https://www.zerodayinitiative.com/rss/published/
   type: rss
   language: en
   enabled: true
@@ -402,10 +429,13 @@ sources:
     link_base: "https://www.dwcon.cn"
 - name: 绿盟科技博客
   group: 国内信源
-  url: https://blog.nsfocus.net/feed/
-  type: rss
+  # 2026-12-11 修正：/feed/ 被 WAF 拦截返回 HTML；WordPress REST API 仍可用
+  url: https://blog.nsfocus.net/wp-json/wp/v2/posts?per_page=20
+  type: api
+  api_platform: wordpress
   language: zh
   enabled: true
+  timeout: 60
 - name: Rapid7 Blog
   group: 安全厂商
   url: https://blog.rapid7.com/rss
@@ -435,17 +465,19 @@ sources:
   enabled: true
 - name: Varonis Blog
   group: 安全厂商
-  url: https://www.varonis.com/blog/feed/
-  type: rss
-  language: en
-  enabled: false
-  # 2026-12-10 停用：长期失败（最近成功 2026-11-02）
-- name: F-Secure Blog
-  group: 安全厂商
-  url: https://blog.f-secure.com/feed/
+  # 2026-12-11 修正：官方订阅已迁到 /feeds/rss.xml，老地址 /blog/feed/ 返回 404
+  url: https://www.varonis.com/feeds/rss.xml
   type: rss
   language: en
   enabled: true
+- name: F-Secure Blog
+  group: 安全厂商
+  # 2026-12-11 停用：品牌并入 WithSecure，blog.f-secure.com/feed 返回 HTML；
+  # 同一内容由 WithSecure 源覆盖，保留记录不删。
+  url: https://blog.f-secure.com/feed/
+  type: rss
+  language: en
+  enabled: false
   schedule: weekly
 - name: Praetorian Blog
   group: 安全厂商
@@ -604,10 +636,11 @@ sources:
 
 - name: Embrace The Red
   group: 开发者社区
+  # 2026-12-11 停用：最新文章停在 2026-10
   url: https://embracethered.com/blog/index.xml
   type: rss
   language: en
-  enabled: true
+  enabled: false
   schedule: weekly
 
 - name: Daniel Miessler
@@ -837,6 +870,21 @@ sources:
   enabled: true
   timeout: 60
   note: 安全内参作者聚合 API
+  # 2026-12-11 新增直采：学术综述/论文解读常低于 30 分
+  pass_through:
+    enabled: true
+    target: review
+    max_items: 3
+    keywords:
+      - 论文
+      - 会议
+      - 综述
+      - 大模型
+      - AI
+      - 人工智能
+      - 隐私
+      - 联邦学习
+      - 对抗
 
 - name: 网安寻路人
   group: 国内信源
@@ -849,6 +897,21 @@ sources:
   schedule: weekly
   timeout: 60
   note: 安全内参作者聚合 API
+  # 2026-12-11 新增直采：合规/治理类观点稿放行到待复核
+  pass_through:
+    enabled: true
+    target: review
+    max_items: 3
+    keywords:
+      - 数据
+      - 合规
+      - 隐私
+      - 个人信息
+      - 人工智能
+      - AI
+      - 治理
+      - 跨境
+      - 法规
 
 - name: 安全419
   group: 国内信源
@@ -875,6 +938,21 @@ sources:
   enabled: true
   timeout: 60
   note: 安全内参作者聚合 API
+  # 2026-12-11 新增直采：政策/观点稿天然拿不到 30 分，放行到待复核（不占主榜）
+  pass_through:
+    enabled: true
+    target: review
+    max_items: 3
+    keywords:
+      - 政策
+      - 法规
+      - 标准
+      - 治理
+      - 数据安全
+      - 人工智能
+      - AI
+      - 网络安全
+      - 合规
 
 - name: 虎符智库
   group: 国内信源
@@ -887,6 +965,19 @@ sources:
   schedule: weekly
   timeout: 60
   note: 安全内参作者聚合 API
+  # 2026-12-11 新增直采：战略/产业观察类放行到待复核，每期最多 2 条
+  pass_through:
+    enabled: true
+    target: review
+    max_items: 2
+    keywords:
+      - 战略
+      - 政策
+      - 产业
+      - 治理
+      - 安全
+      - 人工智能
+      - AI
 
 - name: 安天
   group: 国内信源
@@ -942,26 +1033,42 @@ sources:
   enabled: true
   timeout: 60
   note: 安全内参作者聚合 API
+  # 2026-12-11 新增直采：故事化标题得分低，但属关注题材
+  pass_through:
+    enabled: true
+    target: review
+    max_items: 3
+    keywords:
+      - 黑产
+      - 攻击
+      - 漏洞
+      - 数据
+      - 泄露
+      - 勒索
+      - 地缘
+      - 网络
 
 - name: 腾讯玄武实验室
   group: 国内信源
   # AI 安全 / 智能体安全；更新偏慢
+  # 2026-12-11 停用：最新文章停在 2026-07，连续 4 个月无更新
   url: https://xlab.tencent.com/cn/atom.xml
   type: rss
   language: zh
-  enabled: true
+  enabled: false
   schedule: weekly
   timeout: 60
-  note: 更新频率偏低，建议观察
+  note: 2026-07 后停更
 
 - name: 腾讯安全响应中心
   group: 国内信源
-  # 朱雀实验室 AI 安全文章；RSS 最新停在 2026-08，需观察是否恢复。
+  # 朱雀实验室 AI 安全文章；RSS 最新停在 2026-08。
   # 与现有「腾讯朱雀实验室」内容部分重叠（同站不同入口），URL 去重会合并。
+  # 2026-12-11 停用：连续 4 个月无更新，且内容与朱雀实验室重叠
   url: https://security.tencent.com/index.php/feed/blog/0
   type: rss
   language: zh
-  enabled: true
+  enabled: false
   schedule: weekly
   timeout: 60
-  note: RSS 更新偏慢；与腾讯朱雀实验室部分重叠
+  note: 2026-08 后停更；与腾讯朱雀实验室部分重叠

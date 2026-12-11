@@ -1,15 +1,15 @@
 # SecurityInfo — 网络安全态势日报系统
 
-从 156 个信源记录（主配置 112 个：56 个每日抓取 + 52 个每周观察 + 4 个长期失败停用；另 44 个历史停用源归档；覆盖安全媒体、厂商、CERT、政府机构、AI 厂商等）自动抓取网络安全资讯，经 9 步流水线处理评分后，**每天早上 08:00** 生成一份响应式 HTML 日报（桌面/移动自适应）。日报采用**近 14 天滚动窗口**：每天把新收录条目并入累加库，首页最多展示 120 条；超过 14 天的数据直接删除、不备份，收藏夹永久保留。
+从 156 个信源记录（主配置 112 个：57 个每日抓取 + 43 个每周观察 + 12 个停用；另 44 个历史停用源归档；覆盖安全媒体、厂商、CERT、政府机构、AI 厂商等）自动抓取网络安全资讯，经 9 步流水线处理评分后，**每天早上 08:00** 生成一份响应式 HTML 日报（桌面/移动自适应）。日报采用**近 14 天滚动窗口**：每天把新收录条目并入累加库，首页最多展示 120 条；超过 14 天的数据直接删除、不备份，收藏夹永久保留。
 
 ## 功能特性
 
-- **156 个信源记录（每日 56 + 每周观察 52 + 停用 4 + 归档 44）** — RSS、API、HTTP 爬虫三种采集方式；零发布源不删除，转为每周观察
+- **156 个信源记录（每日 57 + 每周观察 43 + 停用 12 + 归档 44）** — RSS、API、HTTP 爬虫三种采集方式；零发布源不删除，转为每周观察
 - **两阶段评分过滤** — 先快速筛掉无关内容，再完整评分分类，确保报告质量
 - **主题分类导航** — 顶部筛选条按 6 个主题分类（①AI/LLM 安全、②威胁情报与攻防对抗、③漏洞态势与供应链安全、④政策法规与标准框架、⑤产业动态与技术趋势、⑥数据安全与隐私保护）导航，报告按相关性从高到低排列；⑦ 产业与商业动态仍参与评分与后台「待复核」，但主题权重只有 0.15，不上报告页（`HIDDEN_REPORT_CATEGORIES`）
 - **AI 摘要生成** — 抽取式摘要（先洗掉网页噪声，再摘取最值得看的**一整段连续内容**，按句边界收尾），无需外部 API；长度可按分类分档，并标注「自动提炼 / 原文节选」
 - **自动翻译** — 非中文的**标题与摘要**自动翻译为中文（腾讯云 TMT API；**正文保持原文**）
-- **双栏阅读工作台** — 桌面左索引右常驻正文；移动端单栏列表 + 全屏阅读层，底部固定「收藏 / 标记 / 返回」，系统返回键可关闭详情；正文末尾唯一的「阅读原文」入口在新标签页打开原站全文，原页阅读位置不受影响；服务端根据 UA 自动切换版本；列表行显示发布日期（`M.D`），当日新增条目带 `new` 标记
+- **双栏阅读工作台** — 桌面左索引右常驻正文；移动端单栏列表 + 全屏阅读层，底部固定「收藏 / 标记 / 返回」，系统返回键可关闭详情；正文末尾唯一的「阅读原文」入口在新标签页打开原站全文，原页阅读位置不受影响；桌面/移动共用同一份响应式 HTML；列表行显示发布日期（`M.D`），当日新增条目带 `new` 标记
 - **管理后台** — Web 界面管理信源、评分关键词、分类排序、管道启停
 - **文章收藏** — 详情页一键收藏，自动生成标签（分类 / CVE / 领域词 / 关键词），收藏内容以完整快照独立存放，可在「我的收藏」页搜索、筛选、改标签、写备注、删除与导出
 - **预压缩** — 报告 HTML 与 manifest 自动 gzip 预压缩；单篇 JSON 交给传输层压缩
@@ -114,7 +114,7 @@ SecurityInfo/
 │   └── bookmarks.html            # 「我的收藏」页面
 │
 ├── config/                       # 配置文件（全部位于此目录，平铺管理）
-│   ├── source_config.yaml        # 主信源配置（112 个：每日 56 + 每周观察 52 + 停用 4）
+│   ├── source_config.yaml        # 主信源配置（112 个：每日 57 + 每周观察 43 + 停用 12）
 │   ├── sources_retired.yaml      # 历史停用源归档（44 个，仅作记录、不抓取）
 │   ├── categories.json           # 主题分类唯一正本（名称/前缀/短名/颜色/是否上报告页）
 │   ├── scoring_keywords.json     # 评分关键词（强/中/弱三级 + 分类 + 内容类型）
@@ -165,7 +165,7 @@ SecurityInfo/
 
 | # | 模块 | 输入 | 输出 | 职责 | 失败处理 |
 |---|------|------|------|------|------|
-| 1 | fetcher | 112 个主配置（56 每日 + 52 每周观察） | `raw_items.json` | 并发抓取 RSS/API/Scraper 信源，API 密钥按平台下发，信源健康监测；支持 ETag/Last-Modified/304、同主机限速与 Retry-After、按源覆盖超时；**成功响应 XML 写入 `data/state/feed_cache/`（默认 gzip，旧明文缓存自动兼容迁移），raw_items 只留源级元数据**；304 时复用缓存 | 单信源失败不阻断；连续失败进入指数退避重试 |
+| 1 | fetcher | 112 个主配置（57 每日 + 43 每周观察） | `raw_items.json` | 并发抓取 RSS/API/Scraper 信源，API 密钥按平台下发，信源健康监测；支持 ETag/Last-Modified/304、同主机限速与 Retry-After、按源覆盖超时；**成功响应 XML 写入 `data/state/feed_cache/`（默认 gzip，旧明文缓存自动兼容迁移），raw_items 只留源级元数据**；304 时复用缓存 | 单信源失败不阻断；连续失败进入指数退避重试 |
 | 2 | parser | `raw_items.json` + `data/state/feed_cache/` | `parsed_items.json` | XML→统一 dict，HTML 去标签，时间统一归一到 UTC；`xml_text` 为空时按源名从 `feed_cache` 读取（兼容旧版 raw_items） | 中止 |
 | 3 | deduplicator | `parsed_items.json` | `deduped_items.json` | URL 规范化去重（剥追踪参数）+ rapidfuzz 标题相似去重（阈值 75%），过期过滤（>7 天） | 中止 |
 | 4 | keyword\_filter (stage1) | `deduped_items.json` | `parsed_items.json` | 标题+前200字快速评分，**<30 分提前丢弃**，减少全文抓取量 | 中止 |
@@ -416,6 +416,9 @@ python scripts/report_diff.py compare `
   enabled: true                      # 是否启用
   schedule: weekly                   # 可选；weekly = 观察名单，距上次成功满 7 天才再抓
   note: "备注"                        # 可选备注
+  user_agent: "FeedFetcher-Google; (+http://www.google.com/feedfetcher.html)"
+                                     # 可选；逐源指定首轮 UA。部分站点只放行
+                                     #   特定阅读器 UA，且超时不会触发换 UA 重试
   ssl_verify: false                  # 可选，关闭 TLS 证书校验（有中间人风险，慎用）
   timeout: 60                        # 可选，单源请求超时秒数（默认 30，上限 300）；
                                      #   公众号全文 RSS 等大体积源需要放宽
@@ -430,7 +433,7 @@ python scripts/report_diff.py compare `
     sections: [cybersecurity-operations, cyber-risk]   # 按 URL 路径栏目
     keywords: [AI, LLM, CISO]        # ASCII 按词边界匹配，中文按子串
   api_platform: github_repo          # 仅 API 类型：github / github_repo / arxiv /
-                                     #   semantic_scholar / ietf / mitre_attack / secrss
+                                     #   semantic_scholar / ietf / mitre_attack / secrss / wordpress
   scraper_config:                    # 仅 Scraper 类型：CSS 选择器
     article_selector: "article"
     title_selector: "h2 a"
@@ -443,7 +446,7 @@ python scripts/report_diff.py compare `
 > **信源归档与观察名单**：44 个历史停用源已整块移到
 > `config/sources_retired.yaml`（保留原文与启用注释，不参与抓取，不要删除）。
 > 30 天台账零发布的源保留在主配置，加 `schedule: weekly` 后距上次成功满 7 天才抓；
-> NIST/MS-ISAC/MSRC/SANS 四个高权威源仍每日抓取，4 个长期失败源改为 `enabled: false` 留档。
+> NIST/MS-ISAC/SANS 等高权威源仍每日抓取；12 个长期失败或停更源改为 `enabled: false` 留档。
 >
 > `date_selector` 取到的是相对时间（「20 小时前」「2 天前」「刚刚」）时，
 > `pipeline/utils/scraper.py` 会先转成 ISO 时间再交给下游；转不了的文本原样传递，
@@ -457,6 +460,12 @@ python scripts/report_diff.py compare `
 > 未写 `api_platform` 的 API 信源会按信源名自动回补平台（见
 > `pipeline/steps/fetcher.py` 的 `SOURCE_NAME_PLATFORMS`），以便正确带上
 > `GITHUB_TOKEN` / `SCHOLAR_API_KEY`。
+>
+> 2026-12-11 新增两种取数兜底：RSS 地址返回 HTML 的站点优先改用官网列表页
+> `type: scraper`（如 IAPP、Trend Micro Research）；WordPress 站点可用
+> `/wp-json/wp/v2/posts?per_page=20` + `type: api` + `api_platform: wordpress`
+> （如绿盟科技博客），由"wordpress"解析器把 REST JSON 转成统一条目。
+> **逐源 UA**：`user_agent` 在首轮请求即生效，不会等到失败重试才换 UA。
 
 ### 设置 (`config/settings.json`)
 

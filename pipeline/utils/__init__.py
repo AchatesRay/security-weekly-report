@@ -188,8 +188,9 @@ def parse_datetime_utc(value) -> datetime | None:
                 except ValueError:
                     continue
         if dt is None:
-            # 回退英文月份日期（爬虫列表页常见：Oct 26, 2026）
-            for fmt in ("%b %d, %Y", "%B %d, %Y"):
+            # 回退英文月份日期（爬虫列表页常见：Oct 26, 2026 / 10 Dec. 2026）
+            for fmt in ("%b %d, %Y", "%B %d, %Y", "%d %b. %Y",
+                        "%d %B. %Y", "%d %b %Y", "%d %B %Y"):
                 try:
                     dt = datetime.strptime(s, fmt)
                     break
