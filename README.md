@@ -37,6 +37,11 @@ python app.py server 8090
 # 5. 公网收藏/标注 API（默认 8093；不含配置、管道与报告静态文件）
 python app.py api 8093
 
+# 生产环境管理后台：安全馆登录后直接访问
+#     https://book.leich.top:8090/admin/
+# 后端只监听服务器回环 127.0.0.1:8094，由 Caddy 的 /admin/* 转发；
+# 登录统一由 hub-auth 负责，不再单独弹出后台 Basic Auth。
+
 # 直接启动（置于 Caddy/Nginx 反向代理后时使用）
 python server/config_server.py --project-dir . --host 127.0.0.1 8090
 python server/api_server.py --project-dir . --host 127.0.0.1 8093
@@ -357,7 +362,7 @@ python scripts/report_diff.py compare `
 - **独立目录**：一篇收藏一个 JSON（`<链接哈希>.json`），图片副本在 `data/favorites/assets/<id>/`；周报每轮只清理固定中间文件，不会动收藏目录。
 - **自动标签**：按「主题分类短名 → CVE 编号 → 领域词表 → 具体命中关键词 → 内容类型」生成，最多 6 个；规则在 `config/favorite_tags.json`，可人工调整。
 - **可编辑**：收藏页支持增删标签、写备注（失焦自动保存）、按标签筛选、关键词搜索、删除与导出 Markdown / JSON。
-- **安全**：收藏页与后台共用同一套 Basic Auth；正文入库前用 `sanitize_fragment()` 白名单再净化；图片经专用接口读取并校验路径，不直接暴露目录。
+- **安全**：本机后台使用 Basic Auth；生产后台经 Caddy `/admin/*` 走安全馆登录（hub-auth），后端只监听回环 8094。正文入库前用 `sanitize_fragment()` 白名单再净化；图片经专用接口读取并校验路径，不直接暴露目录。
 
 收藏接口（均需登录；写操作要求 `X-Requested-With: XMLHttpRequest` 同源头）：
 

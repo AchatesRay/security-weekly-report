@@ -108,6 +108,7 @@ td .btn-icon:hover { color:var(--danger); background:var(--danger-soft); }
 .fetch-status { font-size:11px; white-space:nowrap; position:relative; cursor:default; }
 .fetch-status .dot { display:inline-block; width:6px; height:6px; border-radius:50%; margin-right:4px; flex-shrink:0; }
 .fetch-status .dot.ok { background:var(--success); }
+.fetch-status .dot.warn { background:#d97706; }
 .fetch-status .dot.fail { background:var(--danger); }
 .fetch-status .dot.na { background:var(--border); }
 .fetch-status .fail-text { color:var(--danger); }
@@ -440,6 +441,8 @@ var _sources = [];
 var _sourceStatus = {};
 var _settings = { dedup: {}, translate: {} };
 var _catNames = ['① AI/LLM 安全','② 威胁情报与攻防对抗','③ 漏洞态势与供应链安全','④ 政策法规与标准框架','⑤ 产业动态与技术趋势','⑥ 数据安全与隐私保护','⑦ 产业与商业动态'];
+// 通过 Caddy 的 /admin/* 访问时，接口也走同一前缀；本机直连时前缀为空。
+var API_PREFIX = (window.location.pathname === '/admin' || window.location.pathname.indexOf('/admin/') === 0) ? '/admin' : '';
 
 // -- Protocol check --
 if (window.location.protocol === 'file:') {
@@ -466,7 +469,7 @@ function toast(msg, type) {
 function api(method, path, body) {
   var opts = { method: method, headers: { 'Content-Type': 'application/json' } };
   if (body) opts.body = JSON.stringify(body);
-  return fetch(path, opts).then(function(r){ return r.json(); });
+  return fetch(API_PREFIX + path, opts).then(function(r){ return r.json(); });
 }
 
 // -- Tab switching --
@@ -555,10 +558,18 @@ function renderSourceStatus(i) {
   var s = _sources[i];
   var st = _sourceStatus[s.name];
   if (!st) {
-    return '<span class="fetch-status"><span class="dot na"></span>--</span>';
+    return s.enabled
+      ? '<span class="fetch-status" title="观察名单或本轮未抓取"><span class="dot na"></span>未抓取</span>'
+      : '<span class="fetch-status"><span class="dot na"></span>已停用</span>';
   }
   if (st.status === 'success') {
     return '<span class="fetch-status" title="' + escAttr(st.fetch_time || '') + '"><span class="dot ok"></span>成功</span>';
+  }
+  if (st.status === 'not_modified') {
+    return '<span class="fetch-status" title="内容未变更，复用本地缓存（' + escAttr(st.fetch_time || '') + '）"><span class="dot ok"></span>未变更</span>';
+  }
+  if (st.status === 'backoff') {
+    return '<span class="fetch-status" title="连续失败退避中"><span class="dot warn"></span>退避中</span>';
   }
   var reason = st.error || '未知错误';
   return '<span class="fetch-status"><span class="dot fail"></span><span class="fail-text">失败</span><span class="tooltip">' + esc(reason) + '</span></span>';
@@ -575,15 +586,21 @@ function renderSources() {
     return (ai===-1?999:ai) - (bi===-1?999:bi);
   });
 
-  // 统计：停用 / 成功 / 失败
-  var disabledCount = _sources.filter(function(s){ return !s.enabled; }).length;
-  var successCount = 0, failCount = 0;
-  Object.keys(_sourceStatus).forEach(function(name) {
-    if (_sourceStatus[name].status === 'success') successCount++;
+  // 统计：只统计启用中的信源；304 未变更是正常状态，不能算失败。
+  var enabledSources = _sources.filter(function(s){ return s.enabled; });
+  var disabledCount = _sources.length - enabledSources.length;
+  var successCount = 0, cachedCount = 0, failCount = 0, pendingCount = 0;
+  enabledSources.forEach(function(s) {
+    var st = _sourceStatus[s.name];
+    if (!st) pendingCount++;
+    else if (st.status === 'success') successCount++;
+    else if (st.status === 'not_modified') cachedCount++;
     else failCount++;
   });
   document.getElementById('sourceStats').textContent =
-    '｜停用 ' + disabledCount + ' 个｜成功 ' + successCount + ' 个｜失败 ' + failCount + ' 个';
+    '｜启用 ' + enabledSources.length + ' 个｜成功 ' + successCount +
+    '｜未变更 ' + cachedCount + '｜失败 ' + failCount +
+    '｜未抓取 ' + pendingCount + '｜停用 ' + disabledCount;
 
   var html = '';
   var visibleCount = 0;
@@ -594,7 +611,8 @@ function renderSources() {
     if (q) {
       filtered = items.filter(function(s) {
         var st = _sourceStatus[s.name];
-        var stText = !st ? '--' : (st.status === 'success' ? '成功' : '失败');
+        var stText = !st ? '未抓取' : (st.status === 'success' ? '成功' :
+          (st.status === 'not_modified' ? '未变更' : (st.status === 'backoff' ? '退避中' : '失败')));
         return (s.name || '').toLowerCase().indexOf(q) !== -1 ||
                (s.url || '').toLowerCase().indexOf(q) !== -1 ||
                (s.group || '').toLowerCase().indexOf(q) !== -1 ||
@@ -839,8 +857,8 @@ function saveKwMgr() {
 // -- Settings (dedup + translate) --
 
 function renderSettings() {
-  var d = _settings.dedup || {};
-  var t = _settings.translate || {};
+  var d = (_settings && _settings.dedup) || {};
+  var t = (_settings && _settings.translate) || {};
   document.getElementById('similarityThreshold').value = d.similarity_threshold || 75;
   document.getElementById('thresholdVal').textContent = d.similarity_threshold || 75;
   document.getElementById('maxDays').value = d.max_days || 7;
@@ -848,6 +866,9 @@ function renderSettings() {
 }
 
 function saveSettings() {
+  // 只提交本页可编辑的字段；后端会与现有 settings.json 深合并，
+  // 不再整份覆盖（否则滚动窗口/图片/抓取限速等段落会被抹掉）。
+  var t = (_settings && _settings.translate) || {};
   var settings = {
     dedup: {
       similarity_threshold: parseInt(document.getElementById('similarityThreshold').value),
@@ -855,13 +876,9 @@ function saveSettings() {
     },
     translate: {
       timeout: parseInt(document.getElementById('translateTimeout').value),
-      // 保留翻译范围设置：本页未提供控件，直接在 config/settings.json 中调整
-      // （不带上它的话，保存设置会把这个字段抹掉）
       fields: (t.fields && t.fields.length) ? t.fields : ['title', 'ai_summary'],
     },
   };
-  // 保留本页没有控件的设置项（摘要长度），否则保存设置会把它抹掉
-  if (_settings.summary) settings.summary = _settings.summary;
   api('PUT', '/api/config/settings', { settings: settings }).then(function(r) {
     if (r.ok) toast('设置已保存', 'success');
     else toast(r.error || '保存失败', 'error');

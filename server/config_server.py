@@ -121,6 +121,17 @@ def _atomic_text(path: Path, content: str):
     atomic_write_text(path, content)
 
 
+def _deep_merge(base: dict, patch: dict) -> dict:
+    """递归合并配置：只覆盖 patch 中出现的键，其余原样保留。"""
+    out = dict(base) if isinstance(base, dict) else {}
+    for key, value in (patch or {}).items():
+        if isinstance(value, dict) and isinstance(out.get(key), dict):
+            out[key] = _deep_merge(out[key], value)
+        else:
+            out[key] = value
+    return out
+
+
 def read_yaml(path: Path) -> str:
     try:
         return path.read_text(encoding="utf-8")
@@ -838,7 +849,7 @@ class ConfigHandler(http.server.SimpleHTTPRequestHandler):
                 self._serve_file(desktop)
                 return
             self.send_response(302)
-            self.send_header("Location", "/server/config.html")
+            self.send_header("Location", "server/config.html")
             self.end_headers()
             return
 
@@ -849,11 +860,13 @@ class ConfigHandler(http.server.SimpleHTTPRequestHandler):
                 self.send_error(404, "Not Found")
             return
 
-        # /config.html 快捷路径
+        # /config.html 快捷路径：直接返回页面，不做跳转。
+        # 通过 Caddy 的 /admin/* 访问时路径前缀已被剥离，若仍发绝对跳转
+        # /server/config.html，浏览器会跳回站点根路径导致 404。
         if path == "/config.html":
-            self.send_response(302)
-            self.send_header("Location", "/server/config.html")
-            self.end_headers()
+            config_page = _PROJECT_DIR / "server" / "config.html"
+            if not self._serve_file(config_page):
+                self.send_error(404, "Not Found")
             return
 
         # 旧移动版链接兼容：单 HTML 后统一重定向到同一份报告
@@ -979,7 +992,14 @@ class ConfigHandler(http.server.SimpleHTTPRequestHandler):
 
     def _put_settings(self):
         data = json.loads(read_body(self))
-        settings = sanitize_settings(data.get("settings", {}))
+        incoming = data.get("settings", {})
+        if not isinstance(incoming, dict):
+            raise ConfigValidationError("settings 必须是对象")
+        # 与现有配置深合并后再校验：后台页面只编辑少数字段，
+        # 直接整份覆盖会抹掉滚动窗口/图片/抓取限速等其他段落。
+        existing = read_json(_SETTINGS_PATH)
+        merged = _deep_merge(existing if isinstance(existing, dict) else {}, incoming)
+        settings = sanitize_settings(merged)
         ok = write_json(_SETTINGS_PATH, settings)
         send_json(self, {"ok": ok, "settings": settings})
 
