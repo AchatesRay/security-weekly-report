@@ -53,10 +53,8 @@ python server/api_server.py --project-dir . --host 127.0.0.1 8093
 # 跳过抓取，用已有数据重新生成（调试时常用）
 python app.py --run --skip-fetch
 
-# 本机配置 CLI（不依赖网页后台）
+# 本机配置只读校验（不依赖网页后台）
 python server/config_cli.py check                 # 校验全部配置
-python server/config_cli.py sources               # 列出信源与每日/每周状态
-python server/config_cli.py source "Krebs on Security" --schedule daily
 
 # 管理脚本
 ./scripts/server.sh start   # 后台启动
@@ -108,7 +106,7 @@ SecurityInfo/
 ├── server/                       # 后台与公网 API
 │   ├── config_server.py          # 本机管理后台（配置/管道/报告，默认 8090）
 │   ├── api_server.py             # 公网收藏/标注 API（只有 /bookmarks 与两类 API，默认 8093）
-│   ├── config_cli.py             # 本机配置 CLI（check / sources / source）
+│   ├── config_cli.py             # 本机配置只读校验（check）
 │   ├── config.html               # 管理后台 Web 界面
 │   ├── favorites.py              # 收藏存储、自动标签、图片快照与导出（不依赖 HTTP）
 │   └── bookmarks.html            # 「我的收藏」页面
