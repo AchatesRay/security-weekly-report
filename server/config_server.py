@@ -313,7 +313,8 @@ def _sanitize_rolling(rolling: dict) -> dict:
         raise ConfigValidationError("report.rolling 必须是对象")
     clean: dict = {}
     for rkey, rtype in (("enabled", bool), ("window_days", int),
-                        ("max_per_source", int), ("fresh_quota", int),
+                        ("max_per_source", int), ("max_per_series", int),
+                        ("fresh_quota", int),
                         ("fresh_hours", int), ("fresh_first", bool)):
         if rkey not in rolling:
             continue
@@ -324,8 +325,10 @@ def _sanitize_rolling(rolling: dict) -> dict:
         elif isinstance(rval, bool) or not isinstance(rval, int):
             raise ConfigValidationError(f"report.rolling.{rkey} 类型不正确")
         clean[rkey] = rval
+    # max_per_source / max_per_series 的 0 表示「不限」
     for rkey, lo, hi in (("window_days", 1, 90),
-                         ("max_per_source", 1, 50),
+                         ("max_per_source", 0, 200),
+                         ("max_per_series", 0, 200),
                          ("fresh_quota", 0, 120),
                          ("fresh_hours", 1, 336)):
         rval = clean.get(rkey)
@@ -433,7 +436,8 @@ def sanitize_settings(raw: dict) -> dict:
         raise ConfigValidationError("summary.short_categories 必须是字符串数组")
 
     profile = out.get("reader_profile", {})
-    for pkey, lo, hi in (("max_total_items", 1, 1000),):
+    # max_total_items 的 0 表示「不限」
+    for pkey, lo, hi in (("max_total_items", 0, 10000),):
         pval = profile.get(pkey)
         if pval is not None and not (lo <= pval <= hi):
             raise ConfigValidationError(f"reader_profile.{pkey} 必须在 {lo}-{hi} 之间")

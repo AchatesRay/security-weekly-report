@@ -200,6 +200,14 @@ def _is_fresh(item: dict, cutoff: datetime) -> bool:
     return day is not None and day.date() >= cutoff.date()
 
 
+def _cfg_int(value, default: int) -> int:
+    """把配置值转成 int；非法值回退默认值。"""
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return default
+
+
 def _fresh_options() -> dict:
     """从 settings.json 的 report.rolling 读取新鲜度保底参数。"""
     rolling = (_load_report_config().get("rolling", {}) or {})
@@ -225,6 +233,10 @@ def _pick_with_quotas(items: list[dict], max_total: int = 120,
                       now: datetime | None = None) -> list[dict]:
     """相关性降序 + 单源/系列配额 + 新鲜度保底 → 最终上屏列表。
 
+    三个配额都支持「0 = 不限」：``max_total`` / ``max_per_source`` /
+    ``max_series_per_source`` 任一为 0 时不施加该层限制（2026-12-12 按
+    「只要评分符合要求都可以上屏」放开上屏数量）。
+
     新鲜度保底（2026-11-16）：滚动窗口按分数排 120 条时，新条目（分数通常
     80~110）几乎永远挤不过窗口里累积的高分旧条目，实测量产环境中连续多天
     版面不变。这里先从最近 ``fresh_hours`` 小时的条目里按分数取 ``fresh_quota``
@@ -239,9 +251,9 @@ def _pick_with_quotas(items: list[dict], max_total: int = 120,
 
     def take(item: dict) -> bool:
         src = item.get("source_name") or ""
-        if counts[src] >= max_per_source:
+        if max_per_source > 0 and counts[src] >= max_per_source:
             return False
-        if item.get("series_hit"):
+        if item.get("series_hit") and max_series_per_source > 0:
             if series_counts[src] >= max_series_per_source:
                 return False
         counts[src] += 1
@@ -262,8 +274,9 @@ def _pick_with_quotas(items: list[dict], max_total: int = 120,
 
     chosen = {id(x) for x in fresh}
     rest: list[dict] = []
+    max_total = int(max_total)
     for item in ranked:
-        if len(fresh) + len(rest) >= max_total:
+        if max_total > 0 and len(fresh) + len(rest) >= max_total:
             break
         if id(item) in chosen:
             continue
@@ -272,7 +285,9 @@ def _pick_with_quotas(items: list[dict], max_total: int = 120,
 
     ordered = fresh + rest if fresh_first else sorted(
         fresh + rest, key=_rank_key, reverse=True)
-    return ordered[:max(1, int(max_total))]
+    if max_total <= 0:
+        return ordered
+    return ordered[:max(1, max_total)]
 
 
 def select_display_items(items: list[dict]) -> tuple[list[dict], list[dict]]:
@@ -285,14 +300,18 @@ def select_display_items(items: list[dict]) -> tuple[list[dict], list[dict]]:
     profile = _load_reader_profile()
     quality = _load_quality()
     quotas = quality.get("quotas", {}) or {}
-    max_per_source = int(quotas.get("max_per_source", 3) or 3)
-    max_total = int(profile.get("max_total_items", DEFAULT_MAX_TOTAL_ITEMS)
-                    or DEFAULT_MAX_TOTAL_ITEMS)
+    # 0 = 不限（2026-12-12 放开上屏数量）：不能写成 `or 默认值`，否则 0 会被
+    # 当成「未配置」回退到旧上限。
+    max_per_source = _cfg_int(quotas.get("max_per_source"), 3)
+    max_total = _cfg_int(
+        profile.get("max_total_items"), DEFAULT_MAX_TOTAL_ITEMS)
+    rolling = _load_report_config().get("rolling", {}) or {}
+    max_series = _cfg_int(rolling.get("max_per_series"), 1)
 
     accepted_all = [i for i in items if i.get("filter_decision") != "review"]
     accepted_items = _pick_with_quotas(
         accepted_all, max_total=max_total, max_per_source=max_per_source,
-        max_series_per_source=1, **_fresh_options())
+        max_series_per_source=max_series, **_fresh_options())
     # 关注源直采条目排在待复核最前面：它们分数常为 0，
     # 按相关度排序会被几十条普通待复核条目淹没。
     review_items = sorted(
@@ -785,15 +804,12 @@ def generate_report():
     except (TypeError, ValueError):
         window_days = DEFAULT_WINDOW_DAYS
     profile = _load_reader_profile()
-    try:
-        max_total = max(1, int(profile.get("max_total_items", DEFAULT_MAX_TOTAL_ITEMS)))
-    except (TypeError, ValueError):
-        max_total = DEFAULT_MAX_TOTAL_ITEMS
-    try:
-        window_max_per_source = max(
-            1, int(rolling_cfg.get("max_per_source", DEFAULT_WINDOW_MAX_PER_SOURCE)))
-    except (TypeError, ValueError):
-        window_max_per_source = DEFAULT_WINDOW_MAX_PER_SOURCE
+    # 0 = 不限；不再用 max(1, ...) 把 0 抬成 1
+    max_total = _cfg_int(
+        profile.get("max_total_items"), DEFAULT_MAX_TOTAL_ITEMS)
+    window_max_per_source = _cfg_int(
+        rolling_cfg.get("max_per_source"), DEFAULT_WINDOW_MAX_PER_SOURCE)
+    window_max_per_series = _cfg_int(rolling_cfg.get("max_per_series"), 1)
 
     # 滚动窗口的日期区间（含今天往前 window_days-1 天）
     window_start = now - timedelta(days=window_days - 1)
@@ -843,6 +859,7 @@ def generate_report():
     # 窗口级排版：相关性降序 → 单源/系列配额 → 总量上限
     accepted_items = layout_window(window_items, max_total=max_total,
                                    max_per_source=window_max_per_source,
+                                   max_series_per_source=window_max_per_series,
                                    **_fresh_options())
 
     json_items = accepted_items + json_review

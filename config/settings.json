@@ -30,13 +30,14 @@
     "min_chars": 80
   },
   "reader_profile": {
-    "max_total_items": 120
+    "max_total_items": 0
   },
   "report": {
     "rolling": {
       "enabled": true,
       "window_days": 14,
-      "max_per_source": 8,
+      "max_per_source": 0,
+      "max_per_series": 0,
       "fresh_quota": 24,
       "fresh_hours": 48,
       "fresh_first": true
@@ -94,7 +95,7 @@
       }
     },
     "quotas": {
-      "max_per_source": 3
+      "max_per_source": 0
     }
   },
   "fetch": {

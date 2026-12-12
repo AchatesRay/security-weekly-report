@@ -1,6 +1,6 @@
 # SecurityInfo — 网络安全态势日报系统
 
-从 156 个信源记录（主配置 112 个：启用 96 = 每日 46 + 每周观察 50，停用 16；另 44 个历史停用源归档；覆盖安全媒体、厂商、CERT、政府机构、AI 厂商等）自动抓取网络安全资讯，经 9 步流水线处理评分后，**每天早上 08:00** 生成一份响应式 HTML 日报（桌面/移动自适应）。日报采用**近 14 天滚动窗口**：每天把新收录条目并入累加库，首页最多展示 120 条；超过 14 天的数据直接删除、不备份，收藏夹永久保留。
+从 156 个信源记录（主配置 112 个：启用 96 = 每日 46 + 每周观察 50，停用 16；另 44 个历史停用源归档；覆盖安全媒体、厂商、CERT、政府机构、AI 厂商等）自动抓取网络安全资讯，经 9 步流水线处理评分后，**每天早上 08:00** 生成一份响应式 HTML 日报（桌面/移动自适应）。日报采用**近 14 天滚动窗口**：每天把新收录条目并入累加库，窗口内评分达标的条目全部上屏（2026-12-12 起不再设首页条数上限）；超过 14 天的数据直接删除、不备份，收藏夹永久保留。
 
 ## 功能特性
 
@@ -606,21 +606,22 @@ python scripts/report_diff.py compare `
     "rolling": {
       "enabled": true,                // 日更滚动累加总开关
       "window_days": 14,              // 滚动窗口天数（首页只展示 first_seen 在窗口内的条目）
-      "max_per_source": 8,            // 窗口内单信源最多展示条数
+      "max_per_source": 0,            // 窗口内单信源最多展示条数（0 = 不限）
+      "max_per_series": 0,            // 同源同系列最多展示条数（0 = 不限）
       "fresh_quota": 24,              // 新鲜度保底：最近 fresh_hours 内至少保留多少条
       "fresh_hours": 48,              // 新鲜条目时间窗（小时）
       "fresh_first": true             // 新鲜条目是否排在列表最前面
     }
   },
   "reader_profile": {
-    "max_total_items": 120             // 首页最多展示条数
+    "max_total_items": 0               // 首页最多展示条数（0 = 不限）
   },
   "quality": {
     "authority_multipliers": {"S": 1.2, "A": 1.1, "B": 1.0, "C": 0.85},
     "depth_bonus_max": 60,
     "commercial_penalty_max": 100,
     "series_penalty": 25,
-    "quotas": {"max_per_source": 3}
+    "quotas": {"max_per_source": 0}     // 当天选文/翻译的单源上限（0 = 不限）
   },
   "fetch": {
     "min_host_interval_seconds": 0.6,  // 同一主机两次请求的最小间隔（秒）
@@ -652,7 +653,8 @@ python scripts/report_diff.py compare `
 |---|---|---|
 | `enabled` | 滚动累加总开关；关闭后回退为“只用本轮收录条目” | `true` |
 | `window_days` | 滚动窗口天数，条目按 `first_seen`（首次出现时间）入选 | `14` |
-| `max_per_source` | 窗口内单信源最多展示条数，避免高产信源霸榜 | `8` |
+| `max_per_source` | 窗口内单信源最多展示条数，避免高产信源霸榜；设 0 不限 | `0` |
+| `max_per_series` | 同源同系列（`series_hit`）最多展示条数；设 0 不限 | `0` |
 | `fresh_quota` | 新鲜度保底：先从最近 `fresh_hours` 内发布/入库的条目里按分数留出这么多条（同样受单源配额约束），剩余名额再按分数补齐；设 0 关闭 | `24` |
 | `fresh_hours` | 新鲜条目时间窗（小时）；日期精度到天，按“发布日期优先、缺失时用 first_seen”判断 | `48` |
 | `fresh_first` | 是否把新鲜条目排到列表最前面（同组内仍按分数降序） | `true` |
@@ -664,7 +666,7 @@ python scripts/report_diff.py compare `
 - 只收 `filter_decision != review` 的收录条目；同一条目再次出现时**以新快照为准，但保留最早的 `first_seen`**；
 - 条目去重依次按 `item_id` → 规范化 URL → 标题三级兜底；
 - 窗口外的条目不再展示，`python app.py retention` 会把对应的 `data_*.json` 与图片目录一起删掉（不备份）；
-- 首页总条数仍由 `reader_profile.max_total_items` 截断（当前 120）。
+- 首页总条数由 `reader_profile.max_total_items` 控制；**当前设为 0（不限）**，14 天窗口内所有收录条目（评分 ≥ 阈值的 accepted 条目）全部上屏（2026-12-12 按用户要求放开）。
 
 保留期与回滚：
 
