@@ -350,14 +350,26 @@ class SecurityScorer:
 
     # ── 词边界感知匹配 ──
 
-    def _kw_matches(self, kw_text: str, text: str) -> bool:
-        """检查关键词是否匹配文本——纯ASCII用词边界regex，含CJK用子串匹配"""
+    def _kw_matches(self, kw_text: str, text: str,
+                    text_lower: str | None = None) -> bool:
+        """检查关键词是否匹配文本——纯ASCII用词边界regex，含CJK用子串匹配。
+
+        text_lower 由调用方按段预计算：原先每个关键词都把整段正文 lower()
+        一遍，143 条 × 3 段 × 800 词 = 89 万次，是评分阶段最大的开销。
+        """
         if not kw_text.strip() or not text:
             return False
-        pattern = self._ascii_patterns.get(kw_text.lower())
+        kw_lower = kw_text.lower()
+        if text_lower is None:
+            text_lower = text.lower()
+        pattern = self._ascii_patterns.get(kw_lower)
         if pattern:
+            # 词边界 regex 只能匹配到字面量，先用 C 层子串查找做必要条件
+            # 预判，可把 11 万次正则 search 降到几千次。
+            if kw_lower not in text_lower:
+                return False
             return bool(pattern.search(text))
-        return kw_text.lower() in text.lower()
+        return kw_lower in text_lower
 
     # ── 读者画像：主题 / 深度 / 权威 / 商业噪声 ──
 
@@ -860,12 +872,13 @@ class SecurityScorer:
         for seg_name, seg_text in segments.items():
             if not seg_text:
                 continue
+            seg_lower = seg_text.lower()
             mult = self.position_mult.get(seg_name, 1.0)
             for kw_list, index, matched in buckets:
                 for kw_text in kw_list:
                     if not kw_text.strip():
                         continue
-                    if not self._kw_matches(kw_text, seg_text):
+                    if not self._kw_matches(kw_text, seg_text, seg_lower):
                         continue
                     prev = matched.get(kw_text)
                     if prev is None or mult > prev["mult"]:
