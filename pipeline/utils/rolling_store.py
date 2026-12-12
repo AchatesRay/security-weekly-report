@@ -31,8 +31,9 @@ DEFAULT_WINDOW_DAYS = 14
 # 滚动库只保留渲染列表与详情索引所需字段；正文/长摘要由单篇 JSON 提供。
 # 旧库里的 content_html/full_body 是最大头（实测 4MB+），必须在合并时清掉。
 DROP_FIELDS = frozenset({
-    "content_html", "full_body", "html", "raw_text", "original_summary",
-    "merged_sources", "duplicate_urls", "cluster_sources", "extract_strategy",
+    "content_html", "content_html_raw", "full_body", "html", "raw_text",
+    "original_summary", "merged_sources", "duplicate_urls", "cluster_sources",
+    "extract_strategy",
 })
 
 
