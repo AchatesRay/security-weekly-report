@@ -820,11 +820,13 @@ def generate_report():
     try:
         img_stats = localize_items(accepted_today + review_items)
         if img_stats.get("items_with_html"):
+            skipped = img_stats.get("images_skipped_host", 0)
             print(f"[IMAGES] 正文图片: 本地化 {img_stats['images_localized']} 张，"
                   f"复用 {img_stats['images_reused']} 张，失败 {img_stats['images_failed']} 张"
-                  f"（新增 {img_stats['bytes'] / 1024:.0f} KB，图片步骤 "
-                  f"{img_stats.get('seconds', 0):.1f}s，其中下载 "
-                  f"{img_stats.get('download_seconds', 0):.1f}s）")
+                  + (f"，跳过已知死主机 {skipped} 张" if skipped else "")
+                  + (f"（新增 {img_stats['bytes'] / 1024:.0f} KB，图片步骤 "
+                     f"{img_stats.get('seconds', 0):.1f}s，其中下载 "
+                     f"{img_stats.get('download_seconds', 0):.1f}s）"))
     except Exception as e:  # noqa: BLE001 — 图片是锦上添花，不能拖垮报告
         print(f"[IMAGES] 图片本地化失败，保留原链: {type(e).__name__}: {e}")
 

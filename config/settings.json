@@ -115,7 +115,7 @@
     "enabled": true,
     "max_bytes": 5242880,
     "max_per_article": 12,
-    "timeout": 8,
+    "timeout": 6,
     "concurrency": 8,
     "retention_days": 14
   },

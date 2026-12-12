@@ -17,6 +17,7 @@
 import hashlib
 import json
 import shutil
+import threading
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
@@ -25,10 +26,15 @@ from urllib.parse import urlparse
 
 from bs4 import BeautifulSoup
 
-from ..utils import REPORTS_DIR, SETTINGS_PATH, UnsafeURLError, atomic_write_bytes, safe_get
+from ..utils import (REPORTS_DIR, SETTINGS_PATH, STATE_DIR, UnsafeURLError,
+                     atomic_write, atomic_write_bytes, safe_get)
 from ..utils.textnorm import item_id
 
 ASSETS_ROOT = REPORTS_DIR / "assets" / "img"
+# 跨轮记住“连续多张都下载失败”的主机，避免每天为同一个死主机白等超时。
+IMAGE_HOST_FAILURES_PATH = STATE_DIR / "image_host_failures.json"
+_HOST_FAIL_TTL_SECONDS = 7 * 24 * 3600
+_HOST_FAIL_THRESHOLD = 3
 
 USER_AGENT = (
     "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
@@ -40,7 +46,7 @@ _DEFAULT_CFG = {
     "enabled": True,
     "max_bytes": 5 * 1024 * 1024,
     "max_per_article": 12,
-    "timeout": 8,
+    "timeout": 6,
     "concurrency": 8,
     "retention_days": 56,
 }
@@ -136,6 +142,33 @@ def _is_remote(src: str) -> bool:
     return src.lower().startswith(("http://", "https://"))
 
 
+def _host_of(src: str) -> str:
+    return (urlparse(src).hostname or "").lower()
+
+
+def _load_host_failures() -> dict:
+    """读取主机失败缓存；超过 7 天的记录视为已失效。"""
+    try:
+        with open(IMAGE_HOST_FAILURES_PATH, encoding="utf-8") as f:
+            raw = json.load(f)
+        if not isinstance(raw, dict):
+            return {}
+    except Exception:
+        return {}
+    now = time.time()
+    return {h: rec for h, rec in raw.items()
+            if isinstance(rec, dict)
+            and now - float(rec.get("last_fail", 0) or 0) <= _HOST_FAIL_TTL_SECONDS}
+
+
+def _save_host_failures(cache: dict) -> None:
+    try:
+        IMAGE_HOST_FAILURES_PATH.parent.mkdir(parents=True, exist_ok=True)
+        atomic_write(IMAGE_HOST_FAILURES_PATH, cache, indent=2)
+    except Exception:
+        pass
+
+
 def _collect_tasks(items: list[dict], cfg: dict) -> tuple[dict[int, BeautifulSoup], list[dict]]:
     """解析每条的 content_html，收集待下载图片。返回 (soup 缓存, 任务列表)"""
     soups: dict[int, BeautifulSoup] = {}
@@ -190,6 +223,7 @@ def localize_items(items: list[dict]) -> dict:
         "images_localized": 0,
         "images_reused": 0,
         "images_failed": 0,
+        "images_skipped_host": 0,
         "bytes": 0,
         "seconds": 0.0,
         "download_seconds": 0.0,
@@ -211,6 +245,8 @@ def localize_items(items: list[dict]) -> dict:
 
     ASSETS_ROOT.mkdir(parents=True, exist_ok=True)
     workers = max(1, int(cfg.get("concurrency", 4)))
+    blocked_hosts = {h for h, rec in _load_host_failures().items()
+                     if int(rec.get("failures", 0)) >= _HOST_FAIL_THRESHOLD}
 
     # 先算目标路径，已存在的直接复用，避免重复下载
     pending: list[dict] = []
@@ -228,6 +264,8 @@ def localize_items(items: list[dict]) -> dict:
         if existing is not None:
             task["local"] = _rel_path(task["item_key"], existing.name)
             task["reused"] = True
+        elif _host_of(task["src"]) in blocked_hosts:
+            stats["images_skipped_host"] += 1
         else:
             pending.append(task)
 
@@ -235,8 +273,28 @@ def localize_items(items: list[dict]) -> dict:
     failed_reasons: dict[int, str] = {}
 
     if pending:
+        # 单主机熔断：同一主机连续失败 3 张后，本轮剩下的图直接保留外链。
+        # 2026-12-12 实测 60 张失败图里 31 张来自同一个超时主机，
+        # 不熔断时要按 8s × 张数白白等待。
+        host_fail_lock = threading.Lock()
+        host_failures: dict[str, int] = {}
+        host_success: set[str] = set()
+        HOST_FAILURE_LIMIT = _HOST_FAIL_THRESHOLD
+
         def _work(task: dict) -> tuple[bytes, str]:
-            return _download(task["src"], task["referer"], cfg)
+            host = _host_of(task["src"])
+            with host_fail_lock:
+                if host_failures.get(host, 0) >= HOST_FAILURE_LIMIT:
+                    raise ValueError("host-circuit-open")
+            try:
+                result = _download(task["src"], task["referer"], cfg)
+            except Exception:
+                with host_fail_lock:
+                    host_failures[host] = host_failures.get(host, 0) + 1
+                raise
+            with host_fail_lock:
+                host_success.add(host)
+            return result
 
         download_started = time.perf_counter()
         with ThreadPoolExecutor(max_workers=workers) as pool:
@@ -250,6 +308,25 @@ def localize_items(items: list[dict]) -> dict:
                 except Exception as e:  # noqa: BLE001 — 单图失败不影响整轮
                     failed_reasons[id(task)] = f"{type(e).__name__}:{e}"
         stats["download_seconds"] = round(time.perf_counter() - download_started, 2)
+        if host_failures or host_success:
+            # 只持久化“本轮至少失败 3 张”的主机（同主机连续失败基本可判死）；
+            # 成功过的主机从缓存移除，给它下次重试的机会。
+            cache = _load_host_failures()
+            now = time.time()
+            for host, count in host_failures.items():
+                if count >= HOST_FAILURE_LIMIT:
+                    prev = cache.get(host, {})
+                    cache[host] = {
+                        "failures": min(999, int(prev.get("failures", 0)) + count),
+                        "last_fail": now,
+                    }
+            for host in host_success:
+                cache.pop(host, None)
+            _save_host_failures(cache)
+            if host_failures:
+                top = sorted(host_failures.items(), key=lambda kv: -kv[1])[:5]
+                print("  [IMAGES] 失败主机: " + ", ".join(
+                    f"{host}={count}" for host, count in top))
 
     for task in pending:
         result = downloads.get(id(task))
