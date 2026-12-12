@@ -114,11 +114,6 @@ def get_edition(dt: datetime | None = None) -> str:
     return (dt or datetime.now()).strftime("%Y-%m-%d")
 
 
-def get_week_number(dt: datetime) -> str:
-    """兼容旧调用：周号口径已废弃，返回值同 get_edition()。"""
-    return get_edition(dt)
-
-
 def _load_reader_profile() -> dict:
     try:
         with open(SETTINGS_PATH, encoding="utf-8") as f:
@@ -158,26 +153,6 @@ def _rank_key(it: dict) -> float:
         except (TypeError, ValueError):
             continue
     return 0.0
-
-
-def _apply_diversity(items: list[dict], max_per_source: int = 3,
-                     max_series_per_source: int = 1) -> list[dict]:
-    """单源配额 + 同系列合并：避免一个信源/一个报告系列霸榜。"""
-    ranked = sorted(items, key=_rank_key, reverse=True)
-    counts: Counter = Counter()
-    series_counts: Counter = Counter()
-    out = []
-    for item in ranked:
-        src = item.get("source_name") or ""
-        if counts[src] >= max_per_source:
-            continue
-        if item.get("series_hit"):
-            if series_counts[src] >= max_series_per_source:
-                continue
-            series_counts[src] += 1
-        counts[src] += 1
-        out.append(item)
-    return out
 
 
 def _parse_day(value) -> datetime | None:

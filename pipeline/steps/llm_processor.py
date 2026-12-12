@@ -475,28 +475,6 @@ def _summarize(text: str, title: str = "", source_name: str = "",
     return body, KIND_EXTRACTIVE
 
 
-def generate_extractive_summary(text: str, max_sentences: int = 5) -> str:
-    """兼容旧调用：仅返回摘要文本。
-
-    2026-10-08 起内部改为"最优连续窗口"，`max_sentences` 不再参与决策，
-    仅为保持既有调用签名而保留。
-    """
-    return _summarize(text, "", "", DEFAULT_MAX_CHARS)[0]
-
-
-def _count_chinese(text: str) -> int:
-    """统计中文字符数"""
-    return len(re.findall(r"[\u4e00-\u9fff]", text))
-
-
-def _is_chinese_text(text: str) -> bool:
-    """检测文本是否主要是中文（>30% 字符为中文）"""
-    if not text:
-        return False
-    head = text[:200]
-    return _count_chinese(head) > len(head) * 0.3 if head else False
-
-
 def _pick_source_text(item: dict) -> str:
     """选择用于抽取摘要的源文本。
 

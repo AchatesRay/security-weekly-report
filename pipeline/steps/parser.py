@@ -32,17 +32,6 @@ def strip_html(html_text: str) -> str:
     return text.strip()
 
 
-def extract_body(entry) -> str:
-    """提取条目正文：优先使用完整正文 <content>，否则回退 <summary>/<description>"""
-    content_list = entry.get("content", [])
-    if content_list and isinstance(content_list, list) and len(content_list) > 0:
-        raw = content_list[0].get("value", "") if hasattr(content_list[0], "get") else str(content_list[0])
-        raw = raw.strip()
-        if raw:
-            return strip_html(raw)
-    return strip_html(entry.get("summary", entry.get("description", "")).strip())
-
-
 TYPE_LABEL = {"rss": "RSS", "api": "API", "scraper": "HTTP"}
 
 

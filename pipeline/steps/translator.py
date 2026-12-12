@@ -441,11 +441,6 @@ def _translate_one(text: str) -> tuple[str, bool]:
     return text, False
 
 
-def translate_text(text: str) -> str:
-    """翻译入口：翻译失败时返回原文（调用方可用 translate_text_ex 区分）"""
-    return _translate_one(text)[0]
-
-
 def translate_text_ex(text: str) -> tuple[str, bool]:
     """返回 (译文或原文, 是否翻译成功)"""
     return _translate_one(text)
