@@ -514,8 +514,8 @@ BRIEF_PREFIX_ORDER = {c[0]: i for i, c in enumerate(BRIEF_CATEGORIES)}
 BRIEF_CAT_BY_PREFIX = {c[0]: c for c in BRIEF_CATEGORIES}
 
 
-def _brief_preview(text: str, limit: int = 100) -> str:
-    """列表预览只保留前 100 字，尽量在句末断开；完整摘要走单篇 JSON。"""
+def _brief_preview(text: str, limit: int = 80) -> str:
+    """列表预览只保留前 80 字，尽量在句末断开；完整摘要走单篇 JSON。"""
     text = (text or "").strip()
     if len(text) <= limit:
         return text
@@ -534,7 +534,7 @@ def build_brief_items(items: list[dict], cat_index: dict[str, int],
     `edition` 是报告日（`%Y-%m-%d`），仅用于派生展示字段 `is_new`
     （`first_seen` 是否等于报告日）；该字段不写回滚动库。
 
-    首屏只带列表渲染必需字段：标题、100 字预览、来源/日期/分类/分数。
+    首屏只带列表渲染必需字段：标题、80 字预览、来源/日期/分类/分数。
     评分拆解、命中词、完整体摘要与正文全部在选中条目后从单篇 JSON
     加载（`_mergeDetail`），否则 280 条 × 长篇摘要会把 HTML 推到 600KB+。
     """
