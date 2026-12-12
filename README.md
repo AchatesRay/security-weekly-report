@@ -163,10 +163,10 @@ SecurityInfo/
 | # | 模块 | 输入 | 输出 | 职责 | 失败处理 |
 |---|------|------|------|------|------|
 | 1 | fetcher | 112 个主配置（46 每日 + 50 每周观察） | `raw_items.json` | 并发抓取 RSS/API/Scraper 信源，API 密钥按平台下发，信源健康监测；支持 ETag/Last-Modified/304、同主机限速与 Retry-After、按源覆盖超时；**成功响应 XML 写入 `data/state/feed_cache/`（默认 gzip，旧明文缓存自动兼容迁移），raw_items 只留源级元数据**；304 时复用缓存 | 单信源失败不阻断；连续失败进入指数退避重试 |
-| 2 | parser | `raw_items.json` + `data/state/feed_cache/` | `parsed_items.json` | XML→统一 dict，HTML 去标签，时间统一归一到 UTC；`xml_text` 为空时按源名从 `feed_cache` 读取（兼容旧版 raw_items） | 中止 |
+| 2 | parser | `raw_items.json` + `data/state/feed_cache/` | `parsed_items.json` | XML→统一 dict，HTML 去标签，时间统一归一到 UTC；按信源并行（子进程只拿源名、自读 `feed_cache`，兼容旧版内联 `xml_text`）；正文 HTML 只存原始值，留到报告阶段对最终上屏条目做白名单净化 | 中止 |
 | 3 | deduplicator | `parsed_items.json` | `deduped_items.json` | URL 规范化去重（剥追踪参数）+ rapidfuzz 标题相似去重（阈值 75%），过期过滤（>7 天） | 中止 |
 | 4 | keyword\_filter (stage1) | `deduped_items.json` | `parsed_items.json` | 标题+前200字快速评分，**<30 分提前丢弃**，减少全文抓取量 | 中止 |
-| 5 | fulltext\_extractor | `parsed_items.json` | `parsed_items.json`(原地增强) | 摘要 <300 字的文章抓取全文（并发 8，上限 20000 字），**含 SSRF 防护**；正文清洗为**先定位正文容器、再删模板**（删除时跳过正文容器及其祖先；语义容器内若明确正文类名占 60% 以上则取内层，论坛帖子另删广告/编辑备注/附件栏），只在块级标签边界换行以免把句子切碎；看雪 `<mark class="encrypted">` / `elink@` 链接在抽取时按站点算法解码成可点击地址；**文本与结构化 HTML 共用同一棵 DOM**，自研结果明显偏短时用 trafilatura 做**第二意见**（≥300 字、≥自研 1.5 倍才采用）；**同时产出白名单净化后的结构化正文 `content_html`**（供详情页渲染，图片在报告阶段本地化）；随后执行 **5.5 正文指纹去重 + 跨周台账过滤**（SimHash，Hamming≤3，72h 窗） | 中止（单条失败仅记录状态） |
+| 5 | fulltext\_extractor | `parsed_items.json` | `parsed_items.json`(原地增强) | 摘要 <300 字的文章抓取全文（并发 16、单请求硬截止 12s，均可在 `settings.fulltext` 调整；上限 20000 字），**含 SSRF 防护**；正文清洗为**先定位正文容器、再删模板**（删除时跳过正文容器及其祖先；语义容器内若明确正文类名占 60% 以上则取内层，论坛帖子另删广告/编辑备注/附件栏），只在块级标签边界换行以免把句子切碎；看雪 `<mark class="encrypted">` / `elink@` 链接在抽取时按站点算法解码成可点击地址；**文本与结构化 HTML 共用同一棵 DOM**，自研结果明显偏短时用 trafilatura 做**第二意见**（≥300 字、≥自研 1.5 倍才采用）；**同时产出白名单净化后的结构化正文 `content_html`**（供详情页渲染，图片在报告阶段本地化）；随后执行 **5.5 正文指纹去重 + 跨周台账过滤**（SimHash，Hamming≤3，72h 窗） | 中止（单条失败仅记录状态） |
 | 6 | keyword\_filter (stage2) | `parsed_items.json` | `classified_items.json` | 完整评分 + 领域分类 + 内容类型。**≥80 收录，50-79 待复核，<50 丢弃** | 中止 |
 | 7 | llm\_processor | `classified_items.json` | `enhanced_items.json` | 抽取式摘要：先洗掉网页噪声（导航/署名/分享/日期/聚合壳），再摘取**最值得看的连续一段**，按句边界收尾；长度按分类分档（`summary` 段），结果附来源标记 `ai_summary_kind` | 中止 |
 | 8 | translator | `enhanced_items.json` | `translated_items.json` | 腾讯云 TMT / 百度翻译（按 settings 的 `translate.provider` 选择），把**非中文的标题与摘要**翻译为中文；**正文不翻译**（范围见 settings 的 `translate.fields`）；**只翻最终上屏条目**且译文落盘缓存（`data/state/translate_cache.json`），额度用完立即停止并标记 | 中止（无密钥时跳过并记录状态） |
@@ -629,14 +629,17 @@ python scripts/report_diff.py compare `
     "feed_cache_gzip": true            // 抓取 XML 缓存 gzip 压缩（旧 .xml 自动兼容）
   },
   "fulltext": {
-    "fallback_enabled": true           // trafilatura 第二意见总开关
+    "fallback_enabled": true,          // trafilatura 第二意见总开关
+    "timeout": 12,                     // 单请求硬截止（秒，含 DNS/连接/重定向/读取）
+    "concurrency": 16                  // 全文抓取并发线程数
   },
   "images": {
     "enabled": true,                   // 正文图片本地化总开关
     "max_bytes": 5242880,              // 单张图片上限（字节）
     "max_per_article": 12,             // 单篇最多保留多少张图
-    "timeout": 8,                      // 单张下载超时（秒）
-    "concurrency": 8,                  // 下载并发
+    "timeout": 6,                      // 单张下载超时（秒）
+    "concurrency": 8,                  // 下载并发；同一主机连续失败 3 张后本轮熔断，
+                                       //   失败主机记入 data/state/image_host_failures.json（7 天）
     "retention_days": 14               // 本地图片保留天数（同时也是 retention 命令的默认值）
   }
 }
