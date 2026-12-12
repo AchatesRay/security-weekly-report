@@ -469,6 +469,20 @@ def validate_scoring_config(cfg: dict) -> None:
             text = kw.get("text")
             if not isinstance(text, str) or not text.strip():
                 raise ConfigValidationError(f"{tier}.keywords[{i}] 缺少 text")
+            # type 只允许 core/normal：评分器用 type=core 判定中词档位，
+            # 写成其他值会让关键词静默失效。
+            kw_type = kw.get("type")
+            if kw_type is not None and kw_type not in ("core", "normal"):
+                raise ConfigValidationError(
+                    f"{tier}.keywords[{i}] 的 type 只能是 core 或 normal")
+            for field in ("categories", "content_types"):
+                vals = kw.get(field)
+                if vals is None:
+                    continue
+                if (not isinstance(vals, list)
+                        or not all(isinstance(x, str) and x.strip() for x in vals)):
+                    raise ConfigValidationError(
+                        f"{tier}.keywords[{i}].{field} 必须是字符串数组")
     thresholds = cfg.get("thresholds")
     if not isinstance(thresholds, dict):
         raise ConfigValidationError("缺少 thresholds 配置段")

@@ -278,6 +278,10 @@ td .btn-icon:hover { color:var(--danger); background:var(--danger-soft); }
             <label>权重</label>
             <select id="kwNewWeight"><option value="strong">强词 (30分)</option><option value="medium">中词 (15分)</option><option value="weak">弱词 (5分)</option></select>
           </div>
+          <div class="form-group" style="flex:1;min-width:100px;margin-bottom:0">
+            <label>类型（中词有效）</label>
+            <select id="kwNewType"><option value="normal">普通</option><option value="core">核心</option></select>
+          </div>
           <div class="form-group" style="flex:1;min-width:120px;margin-bottom:0">
             <label>分类</label>
             <select id="kwNewCat">
@@ -315,6 +319,7 @@ td .btn-icon:hover { color:var(--danger); background:var(--danger-soft); }
               <tr style="background:var(--bg);position:sticky;top:0;z-index:1">
                 <th style="text-align:center;padding:10px 14px;border-bottom:1px solid var(--border-light);min-width:160px">关键词</th>
                 <th style="text-align:center;padding:10px 14px;border-bottom:1px solid var(--border-light);width:90px">权重</th>
+                <th style="text-align:center;padding:10px 14px;border-bottom:1px solid var(--border-light);width:110px">类型（中词有效）</th>
                 <th style="text-align:center;padding:10px 14px;border-bottom:1px solid var(--border-light);min-width:160px">分类</th>
                 <th style="text-align:center;padding:10px 14px;border-bottom:1px solid var(--border-light);min-width:130px">内容类型</th>
                 <th style="text-align:center;padding:10px 14px;border-bottom:1px solid var(--border-light);width:80px">操作</th>
@@ -720,9 +725,9 @@ function _kwFlat() {
     if (!cfg || !cfg.keywords) return;
     cfg.keywords.forEach(function(kw) {
       if (typeof kw === 'string') {
-        list.push({ text: kw, _weight: lv, categories: [], content_types: [] });
+        list.push({ text: kw, _weight: lv, categories: [], content_types: [], type: 'normal', note: '' });
       } else {
-        list.push({ text: kw.text, _weight: lv, categories: kw.categories || [], content_types: kw.content_types || [] });
+        list.push({ text: kw.text, _weight: lv, categories: kw.categories || [], content_types: kw.content_types || [], type: kw.type || 'normal', note: kw.note || '' });
       }
     });
   });
@@ -750,6 +755,8 @@ function renderKeywordManager() {
   var WEIGHT_LABEL = { strong: '强词 30', medium: '中词 15', weak: '弱词 5' };
   var CAT_OPTIONS = ['','① AI/LLM 安全','② 威胁情报与攻防对抗','③ 漏洞态势与供应链安全','④ 政策法规与标准框架','⑤ 产业动态与技术趋势','⑥ 数据安全与隐私保护','⑦ 产业与商业动态'];
   var CT_OPTIONS = ['','研究报告/白皮书','漏洞披露','攻击活动报告','工具发布','行业分析','法规/标准发布'];
+  var TYPE_OPTIONS = ['normal','core'];
+  var TYPE_LABEL = { normal: '普通', core: '核心' };
   var html = '';
   filtered.forEach(function(kw, flatIdx) {
     var safeText = escAttr(kw.text);
@@ -764,9 +771,13 @@ function renderKeywordManager() {
     var ctOpts = CT_OPTIONS.map(function(ct) {
       return '<option value="' + escAttr(ct) + '"' + (cts.indexOf(ct) !== -1 ? ' selected' : '') + '>' + (ct || '（不指定）') + '</option>';
     }).join('');
+    var typeOpts = TYPE_OPTIONS.map(function(tp) {
+      return '<option value="' + tp + '"' + (kw.type === tp ? ' selected' : '') + '>' + TYPE_LABEL[tp] + '</option>';
+    }).join('');
     html += '<tr>' +
-      '<td style="padding:8px 14px;border-bottom:1px solid var(--border-light);text-align:center"><input type="text" class="kw-text-input" value="' + safeText + '" style="font-weight:500;text-align:center"></td>' +
+      '<td style="padding:8px 14px;border-bottom:1px solid var(--border-light);text-align:center" title="' + escAttr(kw.note || '') + '"><input type="text" class="kw-text-input" value="' + safeText + '" style="font-weight:500;text-align:center"></td>' +
       '<td style="padding:8px 14px;border-bottom:1px solid var(--border-light);text-align:center"><select class="kw-weight-select">' + weightOpts + '</select></td>' +
+      '<td style="padding:8px 14px;border-bottom:1px solid var(--border-light);text-align:center"><select class="kw-type-select">' + typeOpts + '</select></td>' +
       '<td style="padding:8px 14px;border-bottom:1px solid var(--border-light);text-align:center"><select class="kw-cat-select">' + catOpts + '</select></td>' +
       '<td style="padding:8px 14px;border-bottom:1px solid var(--border-light);text-align:center"><select class="kw-ct-select">' + ctOpts + '</select></td>' +
       '<td style="padding:8px 14px;border-bottom:1px solid var(--border-light);text-align:center;white-space:nowrap">' +
@@ -776,7 +787,7 @@ function renderKeywordManager() {
       '</tr>';
   });
   if (!filtered.length) {
-    html = '<tr><td colspan="5" style="padding:24px;text-align:center;color:var(--text-muted)">无匹配关键词</td></tr>';
+    html = '<tr><td colspan="6" style="padding:24px;text-align:center;color:var(--text-muted)">无匹配关键词</td></tr>';
   }
   document.getElementById('kwMgrBody').innerHTML = html;
 }
@@ -785,6 +796,7 @@ function addKwMgr() {
   var text = document.getElementById('kwNewText').value.trim();
   if (!text) { toast('请输入关键词文本', 'error'); return; }
   var weight = document.getElementById('kwNewWeight').value;
+  var type = document.getElementById('kwNewType').value;
   var cat = document.getElementById('kwNewCat').value;
   var ct = document.getElementById('kwNewCT').value;
 
@@ -796,7 +808,7 @@ function addKwMgr() {
     }
   }
 
-  var obj = { text: text };
+  var obj = { text: text, type: type };
   if (cat) obj.categories = [cat];
   if (ct) obj.content_types = [ct];
 
@@ -823,12 +835,14 @@ function saveKwMgrRow(flatIdx, oldText, oldWeight) {
 
   var textInput = row.querySelector('.kw-text-input');
   var weightSelect = row.querySelector('.kw-weight-select');
+  var typeSelect = row.querySelector('.kw-type-select');
   var catSelect = row.querySelector('.kw-cat-select');
   var ctSelect = row.querySelector('.kw-ct-select');
   if (!textInput || !weightSelect) return;
 
   var newText = textInput.value.trim();
   var newWeight = weightSelect.value;
+  var newType = typeSelect ? typeSelect.value : 'normal';
   var newCat = catSelect.value;
   var newCt = ctSelect.value;
 
@@ -846,18 +860,21 @@ function saveKwMgrRow(flatIdx, oldText, oldWeight) {
     }
   }
 
-  // 从原权重列表中移除旧条目
+  // 从原权重列表中移除旧条目，并保留原对象上的 type / note 等字段。
   var oldArr = _scoringConfig[oldWeight].keywords;
+  var oldObj = null;
   for (var i = 0; i < oldArr.length; i++) {
     var kw = oldArr[i];
     var t = typeof kw === 'string' ? kw : kw.text;
-    if (t === oldText) { oldArr.splice(i, 1); break; }
+    if (t === oldText) { oldObj = kw; oldArr.splice(i, 1); break; }
   }
 
-  // 构建新条目
-  var obj = { text: newText };
-  if (newCat) obj.categories = [newCat];
-  if (newCt) obj.content_types = [newCt];
+  // 基于原对象更新，避免把 type=core、note 等未在表单里展示的字段丢掉。
+  var obj = (oldObj && typeof oldObj === 'object') ? Object.assign({}, oldObj) : { text: newText };
+  obj.text = newText;
+  obj.type = newType;
+  if (newCat) obj.categories = [newCat]; else delete obj.categories;
+  if (newCt) obj.content_types = [newCt]; else delete obj.content_types;
 
   // 加入（可能变更后的）权重列表
   _scoringConfig[newWeight].keywords.push(obj);
@@ -966,15 +983,29 @@ function escHtml(str) {
 // -- Scoring Config --
 
 function updateThresholdHint(val) {
-  document.getElementById('acceptThresholdVal').textContent = val;
-  if (_scoringConfig && _scoringConfig.thresholds) {
-    _scoringConfig.thresholds.accept_threshold = parseInt(val);
-  }
+  // 只更新界面提示，不修改 _scoringConfig。
+  // 阈值是否保存由 saveScoringConfig() 单独决定，避免“拖了滑块但只想保存关键词”
+  // 时把阈值一起写进文件。
+  var valEl = document.getElementById('acceptThresholdVal');
+  if (valEl) valEl.textContent = val;
   var hint = document.getElementById('acceptThresholdHint');
+  if (!hint) return;
   if (val < 30) hint.textContent = '宽松：大部分文章会被收录，周报条目较多';
   else if (val < 60) hint.textContent = '适中：平衡收录量与质量';
   else if (val < 80) hint.textContent = '严格：仅高分文章被收录，周报条目较少';
   else hint.textContent = '极严：仅最强相关的文章才能进入周报';
+}
+
+function syncScoringControls(cfg) {
+  // 页面首次加载与“重新加载”都走这里：把滑块和复核阈值显示成文件里的真实值。
+  var t = (cfg && cfg.thresholds) || {};
+  var at = t.accept_threshold || t.direct_accept || 50;
+  var rt = t.review_threshold || 50;
+  var slider = document.getElementById('acceptThreshold');
+  if (slider) slider.value = at;
+  var rtEl = document.getElementById('reviewThresholdVal');
+  if (rtEl) rtEl.textContent = rt;
+  updateThresholdHint(at);
 }
 
 function loadScoringConfig() {
@@ -991,13 +1022,9 @@ function loadScoringConfig() {
       });
       document.getElementById('scoringInfo').textContent =
         '强特征 ' + counts.strong + ' | 中特征 ' + counts.medium + ' | 弱特征 ' + counts.weak;
-      // 同步收录阈值滑块
-      var t = r.config.thresholds || {};
-      var at = t.accept_threshold || t.direct_accept || 50;
-      document.getElementById('acceptThreshold').value = at;
-      updateThresholdHint(at);
-      var rtEl = document.getElementById('reviewThresholdVal');
-      if (rtEl) rtEl.textContent = t.review_threshold || 50;
+      // 同步收录阈值滑块与复核阈值（之前只在“重新加载”时同步，
+      // 首次打开页面滑块会停在浏览器默认值 50，保存时把 80 误写成 50）
+      syncScoringControls(r.config);
       toast('评分配置已加载', 'success');
     } else {
       toast('加载失败: ' + (r.error || '未知错误'), 'error');
@@ -1091,7 +1118,7 @@ function loadAll() {
     api('GET', '/api/config/sources').then(function(r) { if (r.yaml) _sources = parseSources(r.yaml); renderSources(); }),
     api('GET', '/api/config/settings').then(function(r) { if (r.ok) _settings = r.settings; renderSettings(); }),
     api('GET', '/api/config/source_status').then(function(r) { if (r.ok) _sourceStatus = r.status || {}; renderSources(); }),
-    api('GET', '/api/config/scoring_keywords').then(function(r) { if (r.ok) { _scoringConfig = r.config; var editor = document.getElementById('scoringEditor'); if (editor) editor.value = JSON.stringify(r.config, null, 2); renderKeywordManager(); } }),
+    api('GET', '/api/config/scoring_keywords').then(function(r) { if (r.ok) { _scoringConfig = r.config; var editor = document.getElementById('scoringEditor'); if (editor) editor.value = JSON.stringify(r.config, null, 2); syncScoringControls(r.config); renderKeywordManager(); } }),
   ]).then(function() {
     loadTranslationStatus();
   }).catch(function(e) {

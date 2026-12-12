@@ -29,7 +29,15 @@ import uuid
 from datetime import datetime
 from pathlib import Path
 
-from .utils import CONFIG_DIR, DATA_DIR, PROJECT_ROOT, REPORTS_DIR, atomic_write
+from .utils import (
+    CONFIG_DIR,
+    DATA_DIR,
+    PROJECT_ROOT,
+    REPORTS_DIR,
+    PipelineLockedError,
+    atomic_write,
+    pipeline_lock,
+)
 
 # 每次运行前需要清除的中间产物（保证不会读到上一轮残留）
 INTERMEDIATE_FILES = [
@@ -330,7 +338,24 @@ def _run_publish_phase(record: dict) -> None:
 
 
 def run_pipeline(skip_fetch: bool = False) -> bool:
-    """执行完整管道。成功返回 True，任一步失败返回 False（不生成报告）。"""
+    """执行完整管道。成功返回 True，任一步失败返回 False（不生成报告）。
+
+    入口先取跨进程运行锁：管道会清空并重写 data/ 中间文件，并发运行
+    会互相覆盖。锁被占用时直接返回 False 并保留现有 pipeline_run.json，
+    不写“失败”记录（避免覆盖正在运行那一轮的实时状态）。
+    """
+    try:
+        with pipeline_lock():
+            return _run_pipeline_locked(skip_fetch)
+    except PipelineLockedError as exc:
+        print("  [ERROR] 已有管道在运行，本次不启动：" + str(exc))
+        print("          如果确认上一个进程已退出，请检查 data/state/pipeline.lock；"
+              "正常退出时锁会自动释放。")
+        return False
+
+
+def _run_pipeline_locked(skip_fetch: bool = False) -> bool:
+    """持有运行锁后执行完整管道。"""
     ensure_dirs()
     start = datetime.now()
     record = {

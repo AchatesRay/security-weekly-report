@@ -11,6 +11,7 @@ import gzip
 import ipaddress
 import json
 import os
+from contextlib import contextmanager
 import socket
 import tempfile
 import threading
@@ -41,6 +42,76 @@ CATEGORIES_PATH = CONFIG_DIR / "categories.json"
 # translate_cache.json 译文复用（避免重跑重复消耗翻译额度）。
 STATE_DIR = DATA_DIR / "state"
 TRANSLATE_CACHE_PATH = STATE_DIR / "translate_cache.json"
+PIPELINE_LOCK_PATH = STATE_DIR / "pipeline.lock"
+
+
+class PipelineLockedError(RuntimeError):
+    """已有管道进程持有运行锁时抛出。"""
+
+    def __init__(self, holder: str = ""):
+        self.holder = holder
+        detail = f"（持有者 {holder}）" if holder else ""
+        super().__init__(f"另一管道正在运行{detail}")
+
+
+@contextmanager
+def pipeline_lock():
+    """跨进程管道互斥锁（数据目录级）。
+
+    管道会清空并重写 data/ 下的全部中间文件，两个进程并发跑会互相覆盖，
+    最终可能“报告读到的输入 ≠ 落盘输入”（见 audit.input_changed_during_report）。
+    后台按钮、定时任务、手工命令都可能同时触发，因此必须跨进程互斥。
+
+    用操作系统文件锁（POSIX flock / Windows msvcrt.locking），进程崩溃退出时
+    锁由内核自动释放，不会留下“死锁文件”。锁冲突时抛 PipelineLockedError，
+    调用方应打印原因并返回非 0 退出码，避免定时任务误判成功。
+    """
+    STATE_DIR.mkdir(parents=True, exist_ok=True)
+    f = open(PIPELINE_LOCK_PATH, "a+", encoding="utf-8")
+    locked = False
+    try:
+        # Windows 的 msvcrt.locking 从当前文件位置开始锁；POSIX flock 不关心位置。
+        if f.tell() == 0:
+            f.write(" ")
+            f.flush()
+        f.seek(0)
+        try:
+            if os.name == "nt":
+                import msvcrt
+                msvcrt.locking(f.fileno(), msvcrt.LK_NBLCK, 1)
+            else:
+                import fcntl
+                fcntl.flock(f.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+            locked = True
+        except OSError:
+            try:
+                f.seek(0)
+                holder = f.read().strip()
+            except OSError:
+                holder = ""
+            raise PipelineLockedError(holder) from None
+
+        f.seek(0)
+        f.truncate()
+        f.write(
+            f"pid={os.getpid()} host={socket.gethostname()} "
+            f"started={datetime.now(timezone.utc).isoformat()}\n"
+        )
+        f.flush()
+        yield
+    finally:
+        if locked:
+            try:
+                f.seek(0)
+                if os.name == "nt":
+                    import msvcrt
+                    msvcrt.locking(f.fileno(), msvcrt.LK_UNLCK, 1)
+                else:
+                    import fcntl
+                    fcntl.flock(f.fileno(), fcntl.LOCK_UN)
+            except OSError:
+                pass
+        f.close()
 
 
 def load_secrets() -> dict:
