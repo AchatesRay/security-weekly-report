@@ -1621,9 +1621,11 @@ BRIEF.items = _allItems;
     if (_annoLegacy[code]) return _annoLegacy[code];
     return code === 'unspecified' ? '未说明' : code;
   }
+  function _itemIdOf(item){ return (item && (item.item_id || item.id)) || ''; }
   function _annoItemState(item){
-    if (!item || !item.item_id) return null;
-    return _annoMap[item.item_id] || null;
+    var iid = _itemIdOf(item);
+    if (!iid) return null;
+    return _annoMap[iid] || null;
   }
   function _annoSnapshot(item){
     return {
@@ -1743,7 +1745,8 @@ BRIEF.items = _allItems;
     _closeAnnoPop();
   }
   function _annoSubmit(item, verdict, reason, note){
-    if (!_annoOn || !item || !item.item_id || _annoBusy) return;
+    var iid = _itemIdOf(item);
+    if (!_annoOn || !iid || _annoBusy) return;
     var noteText = (note || '').trim();
     var existing = _annoItemState(item);
     if (verdict !== 'clear' && existing && existing.verdict === verdict
@@ -1754,16 +1757,16 @@ BRIEF.items = _allItems;
     }
     _annoBusy = true;
     var payload = {
-      item_id: item.item_id,
+      item_id: iid,
       verdict: verdict,
       reason: reason || '',
       note: noteText,
-      baseline: item.filter_decision === 'review' ? 'review' : 'accepted',
+      baseline: (item.filter_decision || item.dec) === 'review' ? 'review' : 'accepted',
       snapshot: _annoSnapshot(item)
     };
     _annoApi('POST', '/api/annotations', payload).then(function(data){
-      if (verdict === 'clear') delete _annoMap[item.item_id];
-      else _annoMap[item.item_id] = { item_id:item.item_id, verdict:verdict, reason:reason || '', note:noteText, baseline:payload.baseline };
+      if (verdict === 'clear') delete _annoMap[iid];
+      else _annoMap[iid] = { item_id:iid, verdict:verdict, reason:reason || '', note:noteText, baseline:payload.baseline };
       if (data.today) _annoToday = data.today;
       _annoRefreshItem(item);
       var label = _annoReasonLabel(reason) || '未说明';

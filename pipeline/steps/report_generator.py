@@ -514,38 +514,44 @@ BRIEF_PREFIX_ORDER = {c[0]: i for i, c in enumerate(BRIEF_CATEGORIES)}
 BRIEF_CAT_BY_PREFIX = {c[0]: c for c in BRIEF_CATEGORIES}
 
 
+def _brief_preview(text: str, limit: int = 100) -> str:
+    """列表预览只保留前 100 字，尽量在句末断开；完整摘要走单篇 JSON。"""
+    text = (text or "").strip()
+    if len(text) <= limit:
+        return text
+    cut = text[:limit]
+    for sep in ("。", "！", "？", "；", ". ", "! ", "? ", "; "):
+        pos = cut.rfind(sep)
+        if pos >= limit * 0.6:
+            return cut[:pos + len(sep)].rstrip()
+    return cut.rstrip() + "…"
+
+
 def build_brief_items(items: list[dict], cat_index: dict[str, int],
                       edition: str = "") -> list[dict]:
-    """把报告 JSON 映射成新版模板的紧凑字段（同时保留原始字段）。
+    """把报告 JSON 映射成模板首屏所需的最小字段集。
 
     `edition` 是报告日（`%Y-%m-%d`），仅用于派生展示字段 `is_new`
     （`first_seen` 是否等于报告日）；该字段不写回滚动库。
 
-    新旧字段并存是有意为之：前端展示用 `id/ai/source/...`，收藏与标注
-    接口仍按服务端原有的 `item_id/source_name/published_date/...` 提交。
-    正文大字段在这里直接剔除，选中条目时从单篇 JSON 按需加载。
+    首屏只带列表渲染必需字段：标题、100 字预览、来源/日期/分类/分数。
+    评分拆解、命中词、完整体摘要与正文全部在选中条目后从单篇 JSON
+    加载（`_mergeDetail`），否则 280 条 × 长篇摘要会把 HTML 推到 600KB+。
     """
     result = []
     for item in items:
-        x = dict(item)
         category = item.get("category", UNCLASSIFIED)
         cat = cat_index.get(category)
         if cat is None:
             cat = BRIEF_PREFIX_ORDER.get(category[:1], 6)
-        # 列表只需要摘要/短字段；正文与长原文摘要按需从单篇 JSON 加载。
-        # 旧模板把这些字段全部内联，单页 9MB；这里先压缩到约 300KB。
-        for _k in ("full_body", "content_html", "ai_summary", "score_breakdown",
-                   "merged_sources", "duplicate_urls", "cluster_sources",
-                   "extract_strategy", "last_seen"):
-            x.pop(_k, None)
-        if item.get("ai_summary"):
-            x["summary"] = ""
-        else:
-            x["summary"] = (x.get("summary") or "")[:800]
-        x.update({
-            "id": item.get("item_id", ""),
-            "ed": item.get("data_edition") or "",
-            "ai": item.get("ai_summary", ""),
+        ai_summary = item.get("ai_summary") or ""
+        iid = item.get("item_id", "")
+        result.append({
+            "id": iid,
+            "title": item.get("title", ""),
+            "ai": _brief_preview(ai_summary),
+            "summary": ("" if ai_summary
+                        else _brief_preview(item.get("summary") or "")),
             "kind": item.get("ai_summary_kind", ""),
             "source": item.get("source_name", ""),
             "date": (item.get("published_date") or item.get("first_seen") or "")[:10],
@@ -555,13 +561,16 @@ def build_brief_items(items: list[dict], cat_index: dict[str, int],
             "hue": item.get("source_hue", 210),
             "score": item.get("confidence_score", 0),
             "raw": item.get("raw_score", item.get("confidence_score", 0)),
-            "bd": item.get("score_breakdown") or {},
             "ft": item.get("fulltext_fetched", True),
             "dup": item.get("duplicate_count", 0),
             "dec": item.get("filter_decision") or "accepted",
             "is_new": bool(edition and (item.get("first_seen") or "")[:10] == edition),
+            "first_seen": item.get("first_seen", ""),
+            "url": item.get("url", ""),
+            "category": category,
+            "ed": item.get("data_edition") or "",
+            "relevance_score": item.get("relevance_score", 0),
         })
-        result.append(x)
     return result
 
 
