@@ -23,27 +23,35 @@
 Web 管理:  app.py server [port]
 """
 
-from .utils import atomic_write, precompress, load_secrets
-from .orchestrator import run_pipeline
+from importlib import import_module
 
-from .steps.fetcher import fetch_all
-from .steps.parser import parse_all
-from .steps.keyword_filter import run_stage1, run_stage2, init_default_keywords
-from .steps.fulltext_extractor import run as extract_fulltext
-from .steps.deduplicator import run as deduplicate
-from .steps.translator import run as translate
-from .steps.llm_processor import run as enhance
-from .steps.report_generator import generate_report
+# 步骤入口按需加载：导入 pipeline 包时不再连带加载全部 9 个步骤。
+# 此前一次包导入约 4.4 秒（bs4/jinja2/feedparser 全量加载），且只用到
+# orchestrator 的调用方也会被某个步骤的可选依赖拖累。
+_EXPORTS = {
+    "atomic_write": ".utils",
+    "precompress": ".utils",
+    "load_secrets": ".utils",
+    "fetch_all": ".steps.fetcher",
+    "parse_all": ".steps.parser",
+    "init_default_keywords": ".steps.keyword_filter",
+    "run_stage1": ".steps.keyword_filter",
+    "run_stage2": ".steps.keyword_filter",
+    "extract_fulltext": ".steps.fulltext_extractor",
+    "deduplicate": ".steps.deduplicator",
+    "translate": ".steps.translator",
+    "enhance": ".steps.llm_processor",
+    "generate_report": ".steps.report_generator",
+    "run_pipeline": ".orchestrator",
+}
 
-__all__ = [
-    "atomic_write", "precompress", "load_secrets",
-    "fetch_all",
-    "parse_all",
-    "init_default_keywords", "run_stage1", "run_stage2",
-    "extract_fulltext",
-    "deduplicate",
-    "translate",
-    "enhance",
-    "generate_report",
-    "run_pipeline",
-]
+__all__ = list(_EXPORTS)
+
+
+def __getattr__(name):
+    module = _EXPORTS.get(name)
+    if module is None:
+        raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+    value = getattr(import_module(module, __name__), name)
+    globals()[name] = value
+    return value
