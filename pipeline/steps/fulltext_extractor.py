@@ -65,10 +65,40 @@ from ..utils.textnorm import item_id
 PARSED_ITEMS_PATH = DATA_DIR / "parsed_items.json"
 
 SUMMARY_MIN_LENGTH = 300
-REQUEST_TIMEOUT = 15.0
+# 单请求硬截止：httpx 的分阶段 timeout 在多地址不可达时会累计到 60s+，
+# 不传 total_timeout 时慢请求会长期占住工作线程（与图片下载同一类问题）。
+REQUEST_TIMEOUT = 12.0
 MAX_BODY_LENGTH = 20000
 MAX_RESPONSE_BYTES = 2 * 1024 * 1024
-MAX_WORKERS = 8
+MAX_WORKERS = 16
+
+_FULLTEXT_CFG: dict | None = None
+
+
+def _fulltext_cfg() -> dict:
+    """读取 settings.json 的 fulltext 段（进程内只读一次）。"""
+    global _FULLTEXT_CFG
+    if _FULLTEXT_CFG is None:
+        try:
+            with open(SETTINGS_PATH, encoding="utf-8") as f:
+                _FULLTEXT_CFG = json.load(f).get("fulltext", {}) or {}
+        except Exception:
+            _FULLTEXT_CFG = {}
+    return _FULLTEXT_CFG
+
+
+def _request_timeout() -> float:
+    try:
+        return max(5.0, min(30.0, float(_fulltext_cfg().get("timeout", REQUEST_TIMEOUT))))
+    except (TypeError, ValueError):
+        return REQUEST_TIMEOUT
+
+
+def _max_workers() -> int:
+    try:
+        return max(1, min(32, int(_fulltext_cfg().get("concurrency", MAX_WORKERS))))
+    except (TypeError, ValueError):
+        return MAX_WORKERS
 
 # 第二意见触发条件与接受门槛（见 P0-1）
 SECOND_OPINION_MIN_LEN = 300
@@ -632,30 +662,40 @@ def _collapse_inline_repeats(text: str, min_unit: int = 6, min_count: int = 3,
             out.append(text[i])
             i += 1
             continue
-        # 从最短单元往上找：最短的那个满足"连续重复≥3次"的单元才是真正的重复周期。
-        # 若从长往短找，会先匹配到"两个单元拼起来"的假周期，收敛不干净。
+        # 用前 min_unit 个字作锚点，只在"锚点在 120 字内再次出现"的位置
+        # 试候选周期 L。原始实现逐个 L（6..120）向后扫描，长行上是
+        # O(n*120*L) 的 Python 循环（实测 84KB 页面 55 行耗 4.8s）；
+        # str.find 在 C 层定位候选，顺序仍是 L 从小到大，结果等价。
+        anchor = text[i:i + min_unit]
+        if len(anchor) < min_unit or len(anchor.strip()) < min_unit:
+            out.append(text[i])
+            i += 1
+            continue
         limit = min(120, (n - i) // min_count)
+        search_end = min(n, i + limit + min_unit)
         collapsed = False
-        for L in range(min_unit, limit + 1):
-            unit = text[i:i + L]
-            if len(unit.strip()) < min_unit:
-                continue
-            cnt = 1
-            j = i + L
-            while True:
-                k = j
-                while k < n and text[k] in ' \t':
-                    k += 1
-                if text[k:k + L] == unit:
-                    cnt += 1
-                    j = k + L
-                else:
+        pos = text.find(anchor, i + min_unit, search_end)
+        while pos != -1:
+            L = pos - i
+            if min_unit <= L <= limit:
+                unit = text[i:i + L]
+                cnt = 1
+                j = i + L
+                while True:
+                    k = j
+                    while k < n and text[k] in ' \t':
+                        k += 1
+                    if text[k:k + L] == unit:
+                        cnt += 1
+                        j = k + L
+                    else:
+                        break
+                if cnt >= min_count:
+                    out.append(unit)
+                    i = j
+                    collapsed = True
                     break
-            if cnt >= min_count:
-                out.append(unit)
-                i = j
-                collapsed = True
-                break
+            pos = text.find(anchor, pos + 1, search_end)
         if not collapsed:
             out.append(text[i])
             i += 1
@@ -1127,12 +1167,15 @@ def fetch_article_content(url: str, title: str = "") -> tuple[str | None, str, s
     返回 (正文文本或 None, 正文 HTML, 状态说明, 文本抽取策略, HTML 抽取策略)。
     HTML 只用于展示与后续导出；评分/摘要/指纹仍走纯文本，避免行为变化。
     """
+    timeout = _request_timeout()
     try:
         resp = safe_get(
             url,
             headers={"User-Agent": USER_AGENT},
-            timeout=REQUEST_TIMEOUT,
+            timeout=timeout,
             max_bytes=MAX_RESPONSE_BYTES,
+            # 整体硬截止：慢 DNS/多地址连接/滴流读取都不会超过这个时长
+            total_timeout=timeout,
         )
     except UnsafeURLError as e:
         return None, "", f"blocked:{e}", "custom", "custom"
@@ -1194,14 +1237,16 @@ def run():
             continue
         targets.append(item)
 
-    print(f"[FULLTEXT] 需抓取全文: {len(targets)}/{total} 条（并发 {MAX_WORKERS}）")
+    workers = _max_workers()
+    print(f"[FULLTEXT] 需抓取全文: {len(targets)}/{total} 条（并发 {workers}，"
+          f"单请求≤{_request_timeout():.0f}s）")
 
     fetched_count = 0
     blocked_count = 0
     status_counter: dict[str, int] = {}
     strategy_counter: dict[str, int] = {}
     if targets:
-        with ThreadPoolExecutor(max_workers=MAX_WORKERS) as pool:
+        with ThreadPoolExecutor(max_workers=workers) as pool:
             futures = [pool.submit(_fetch_one, it) for it in targets]
             done = 0
             for fut in as_completed(futures):

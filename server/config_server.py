@@ -264,8 +264,9 @@ _ALLOWED_SETTINGS_SPEC = {
               "max_per_host_concurrency": int,
               "host_concurrency": dict,
               "feed_cache_gzip": bool},
-    # 正文抽取兜底开关：关闭后完全走现有自研五层清洗
-    "fulltext": {"fallback_enabled": bool},
+    # 正文抽取：兜底开关 + 单请求硬截止/抓取并发（2026-12-12 提速）
+    "fulltext": {"fallback_enabled": bool,
+                 "timeout": (int, float), "concurrency": int},
     # 正文图片本地化：开关、体积/数量/并发限制与本地保留天数
     "images": {"enabled": bool, "max_bytes": int, "max_per_article": int,
                "timeout": (int, float), "concurrency": int,

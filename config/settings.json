@@ -107,7 +107,9 @@
     "feed_cache_gzip": true
   },
   "fulltext": {
-    "fallback_enabled": true
+    "fallback_enabled": true,
+    "timeout": 12,
+    "concurrency": 16
   },
   "images": {
     "enabled": true,
