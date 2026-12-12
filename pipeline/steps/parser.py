@@ -1,35 +1,70 @@
-import feedparser
+﻿import feedparser
+import gzip
+import hashlib
 import html
 import json
+import os
 import re
+from concurrent.futures import ProcessPoolExecutor
 from datetime import datetime
 from pathlib import Path
 from urllib.parse import urljoin
 
 import yaml
 
-from ..utils import DATA_DIR, SOURCES_PATH, atomic_write, parse_datetime_utc
-from ..utils.html_sanitize import sanitize_fragment
+from ..utils import DATA_DIR, SOURCES_PATH, STATE_DIR, atomic_write, parse_datetime_utc
 from ..utils.textnorm import item_id
 
 RAW_ITEMS_PATH = DATA_DIR / "raw_items.json"
 PARSED_ITEMS_PATH = DATA_DIR / "parsed_items.json"
 
 
+# 预编译：原先每个条目跑 16 次 re.sub（块级标签逐个循环），4000+ 条时
+# 正则编译与整串扫描是解析阶段的固定开销。合并为一次块级标签匹配。
+_BLOCK_END_RE = re.compile(
+    r'</(?:p|div|h[1-6]|li|tr|td|th|blockquote|pre|dl|dt|dd)\s*>', re.I)
+_BR_RE = re.compile(r'<br\s*/?>', re.I)
+_HR_RE = re.compile(r'<hr\s*/?>', re.I)
+_ANY_TAG_RE = re.compile(r'<[^>]+>')
+_SPACE_RE = re.compile(r'[ \t]+')
+_MULTI_NL_RE = re.compile(r'\n{3,}')
+
+
 def strip_html(html_text: str) -> str:
     """去除 HTML 标签，解码 HTML 实体，保留纯文本（保留段落边界）"""
-    text = html_text
-    # 块级标签 → 换行
-    for tag in ['p', 'div', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6',
-                'li', 'tr', 'td', 'th', 'blockquote', 'pre', 'dl', 'dt', 'dd']:
-        text = re.sub(rf'</{tag}>', '\n', text, flags=re.IGNORECASE)
-    text = re.sub(r'<br\s*/?>', '\n', text, flags=re.IGNORECASE)
-    text = re.sub(r'<hr\s*/?>', '\n', text, flags=re.IGNORECASE)
-    text = re.sub(r'<[^>]+>', '', text)
+    text = _BLOCK_END_RE.sub('\n', html_text)
+    text = _BR_RE.sub('\n', text)
+    text = _HR_RE.sub('\n', text)
+    text = _ANY_TAG_RE.sub('', text)
     text = html.unescape(text)
-    text = re.sub(r'[ \t]+', ' ', text)
-    text = re.sub(r'\n{3,}', '\n\n', text)
+    text = _SPACE_RE.sub(' ', text)
+    text = _MULTI_NL_RE.sub('\n\n', text)
     return text.strip()
+
+
+def _read_cached_xml(name: str) -> str:
+    """按信源名读取 feed_cache（gzip 优先，兼容旧明文）。
+
+    子进程直接读缓存文件，父进程只传信源元数据；避免把 24MB XML
+    通过 ProcessPoolExecutor 逐个序列化，IPC 成本比解析本身还高。
+    """
+    if not name:
+        return ""
+    digest = hashlib.sha256(name.encode("utf-8")).hexdigest()[:16]
+    base = STATE_DIR / "feed_cache"
+    for path in (base / f"{digest}.xml.gz", base / f"{digest}.xml"):
+        try:
+            if not path.exists():
+                continue
+            raw = path.read_bytes()
+            if path.suffix == ".gz":
+                return gzip.decompress(raw).decode("utf-8")
+            return raw.decode("utf-8")
+        except OSError:
+            continue
+        except Exception:
+            return ""
+    return ""
 
 
 TYPE_LABEL = {"rss": "RSS", "api": "API", "scraper": "HTTP"}
@@ -81,9 +116,11 @@ def parse_entry(source_info: dict, entry) -> dict:
     if full_body and full_body != summary:
         result["full_body"] = full_body
         if raw:
-            content_html = sanitize_fragment(raw, link)
-            if content_html:
-                result["content_html"] = content_html
+            # 净化留到“确认上屏”之后（report_generator._materialize_content_html）。
+            # 全量候选约 4005 条、其中 530 条带正文 HTML，而最终展示约 200 条；
+            # 在这里逐条跑 BeautifulSoup 是解析阶段最大的单项开销。
+            # 原始 HTML 只停留在 data/ 中间产物，不会进入报告或对外接口。
+            result["content_html_raw"] = raw
 
     return result
 
@@ -492,6 +529,117 @@ def _normalize_item_dates(items: list[dict]) -> int:
     return bad
 
 
+
+def _parse_workers() -> int:
+    """解析并发度。
+
+    默认只在 app.py 入口下自动并行；unittest/调试脚本保持串行，避免
+    Windows spawn 重新导入测试主模块。PARSE_WORKERS 可显式覆盖：
+    0/1 = 串行，N>1 = 固定并发。
+    """
+    raw = os.environ.get("PARSE_WORKERS", "").strip()
+    if raw:
+        try:
+            return max(0, int(raw))
+        except ValueError:
+            pass
+    import __main__
+    main_file = str(getattr(__main__, "__file__", "") or "")
+    if main_file.endswith("app.py"):
+        return min(8, os.cpu_count() or 1)
+    return 1
+
+
+def _parse_source(source: dict) -> tuple[list[dict], list[str]]:
+    """解析单个信源，返回 (items, 错误/提示消息)。可在子进程中运行。"""
+    name = source.get("source_name", "")
+    source_type = source.get("type", "rss")
+    items: list[dict] = []
+    messages: list[str] = []
+    # 旧 raw_items 内联 xml_text；新版只存元数据，按需从 feed_cache 读。
+    xml_text = source.get("xml_text") or _read_cached_xml(name)
+    if not xml_text:
+        return items, [f"  [PARSE] {name}: 无缓存内容，跳过"]
+
+    # API 类型信源：先用 api_platform 查找，再 fallback 到 source_name
+    if source_type == "api":
+        parser_fn = None
+        api_platform = source.get("api_platform", "")
+        if api_platform and api_platform in API_PLATFORM_PARSERS:
+            parser_fn = API_PLATFORM_PARSERS[api_platform]
+        elif name in API_PARSERS:
+            parser_fn = API_PARSERS[name]
+        if parser_fn is not None:
+            try:
+                items = parser_fn(source, xml_text)
+            except Exception as e:
+                messages.append(f"  [PARSE ERROR] {name} API: {e}")
+        return items, messages
+
+    # HTTP 爬虫类型
+    if source_type == "scraper":
+        from ..utils.scraper import extract_articles
+        try:
+            items = extract_articles(source, xml_text)
+            # 兜底：把仍未补全的相对链接按页面地址解析为绝对地址。
+            still_relative = 0
+            for it in items:
+                url = it.get("url", "") or ""
+                if url.startswith(("http://", "https://")) or not url:
+                    continue
+                try:
+                    it["url"] = urljoin(source.get("url", ""), url)
+                except ValueError:
+                    pass
+                if not it["url"].startswith(("http://", "https://")):
+                    still_relative += 1
+            if still_relative:
+                messages.append(
+                    f"  [PARSE] {name}: {still_relative} 条链接无法补全为绝对地址，"
+                    "报告中将不可点击")
+        except Exception as e:
+            messages.append(f"  [PARSE ERROR] {name} scraper: {e}")
+        return items, messages
+
+    # RSS/Atom 类型
+    try:
+        feed = feedparser.parse(xml_text)
+        for entry in feed.entries:
+            try:
+                items.append(parse_entry(source, entry))
+            except Exception as e:
+                messages.append(f"  [PARSE ERROR] {name}: {e}")
+                items.append({
+                    "title": entry.get("title", "").strip(),
+                    "url": entry.get("link", "").strip(),
+                    "summary": "",
+                    "published_date": "",
+                    "source_name": name,
+                    "language": source.get("language"),
+                    "source_type": TYPE_LABEL.get(source.get("type", "rss"), "RSS"),
+                    "parse_time": datetime.now().isoformat(),
+                    "parse_error": True,
+                })
+    except Exception as e:
+        messages.append(f"  [PARSE ERROR] {name} feed: {e}")
+    return items, messages
+
+
+def _parse_sources(sources: list[dict]) -> list[tuple[list[dict], list[str]]]:
+    """按信源解析；能并行时用进程池，失败自动回退串行。顺序保持输入顺序。"""
+    if len(sources) < 4:
+        return [_parse_source(src) for src in sources]
+    workers = _parse_workers()
+    if workers <= 1:
+        return [_parse_source(src) for src in sources]
+    try:
+        with ProcessPoolExecutor(max_workers=workers) as pool:
+            return list(pool.map(_parse_source, sources))
+    except Exception as e:  # noqa: BLE001 — 并行不可用不应阻断解析
+        print(f"  [PARSE] 并行解析不可用，回退串行: {type(e).__name__}: {e}")
+        return [_parse_source(src) for src in sources]
+
+
 def parse_all() -> list[dict]:
     """解析所有已抓取的原始数据 (RSS + API)"""
     if not RAW_ITEMS_PATH.exists():
@@ -501,90 +649,19 @@ def parse_all() -> list[dict]:
     with open(RAW_ITEMS_PATH, "r", encoding="utf-8") as f:
         raw_sources = json.load(f)
 
-    all_items = []
+    # 只收集元数据；XML 由 _parse_source 在各自进程内按需读取。
+    # 串行回退时同样适用（每次读一个源的缓存，总 I/O 不变）。
+    tasks: list[dict] = []
     for source in raw_sources:
-        xml_text = source.get("xml_text") or ""
-        if not xml_text:
-            # 2026-12-10 起 raw_items 只存元数据，正文 XML 在 feed_cache；
-            # 旧版 raw_items 仍带 xml_text，优先用旧字段。
-            try:
-                from .fetcher import _read_feed_cache
-                xml_text = _read_feed_cache(source.get("source_name", ""))
-            except Exception:
-                xml_text = ""
-        if source.get("error") or not xml_text:
+        if source.get("error"):
             continue
-        source = dict(source)
-        source["xml_text"] = xml_text
+        tasks.append(dict(source))
 
-        source_type = source.get("type", "rss")
-
-        # API 类型信源：先用 api_platform 查找，再 fallback 到 source_name
-        if source_type == "api":
-            parser_fn = None
-            api_platform = source.get("api_platform", "")
-            if api_platform and api_platform in API_PLATFORM_PARSERS:
-                parser_fn = API_PLATFORM_PARSERS[api_platform]
-            elif source["source_name"] in API_PARSERS:
-                parser_fn = API_PARSERS[source["source_name"]]
-        if source_type == "api":
-            if parser_fn is not None:
-                try:
-                    items = parser_fn(source, source["xml_text"])
-                    all_items.extend(items)
-                except Exception as e:
-                    print(f"  [PARSE ERROR] {source['source_name']} API: {e}")
-            continue
-
-        # HTTP 爬虫类型
-        if source_type == "scraper":
-            from ..utils.scraper import extract_articles
-            try:
-                items = extract_articles(source, source["xml_text"])
-                # 兜底：把仍未补全的相对链接按页面地址解析为绝对地址，并如实报告。
-                # 此前 scraper 只处理以 "/" 开头的相对链接，形如 "thread-1.htm"
-                # 的链接会被原样保留，最终在报告里变成点不开的死链。
-                still_relative = 0
-                for it in items:
-                    url = it.get("url", "") or ""
-                    if url.startswith(("http://", "https://")) or not url:
-                        continue
-                    try:
-                        it["url"] = urljoin(source.get("url", ""), url)
-                    except ValueError:
-                        pass
-                    if not it["url"].startswith(("http://", "https://")):
-                        still_relative += 1
-                if still_relative:
-                    print(f"  [PARSE] {source['source_name']}: "
-                          f"{still_relative} 条链接无法补全为绝对地址，报告中将不可点击")
-                all_items.extend(items)
-            except Exception as e:
-                print(f"  [PARSE ERROR] {source['source_name']} scraper: {e}")
-            continue
-
-        # RSS/Atom 类型
-        try:
-            feed = feedparser.parse(source["xml_text"])
-            for entry in feed.entries:
-                try:
-                    item = parse_entry(source, entry)
-                    all_items.append(item)
-                except Exception as e:
-                    print(f"  [PARSE ERROR] {source['source_name']}: {e}")
-                    all_items.append({
-                        "title": entry.get("title", "").strip(),
-                        "url": entry.get("link", "").strip(),
-                        "summary": "",
-                        "published_date": "",
-                        "source_name": source["source_name"],
-                        "language": source["language"],
-                        "source_type": TYPE_LABEL.get(source.get("type", "rss"), "RSS"),
-                        "parse_time": datetime.now().isoformat(),
-                        "parse_error": True,
-                    })
-        except Exception as e:
-            print(f"  [PARSE ERROR] {source['source_name']} feed: {e}")
+    all_items: list[dict] = []
+    for items, messages in _parse_sources(tasks):
+        for msg in messages:
+            print(msg)
+        all_items.extend(items)
 
     # 逐源行为开关随条目下沉，供全文抓取（跳过必败请求）与评分（关注源直采）读取。
     # 以 source_config.yaml 为准（--skip-fetch 时 raw_items 可能是旧格式，

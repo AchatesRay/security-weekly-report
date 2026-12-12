@@ -1,4 +1,4 @@
-"""报告生成 — Jinja2 渲染单份响应式 HTML 日报（桌面/移动共用）
+﻿"""报告生成 — Jinja2 渲染单份响应式 HTML 日报（桌面/移动共用）
 
 数据流：translated_items.json（优先）> enhanced_items.json > classified_items.json
 
@@ -33,6 +33,7 @@ from .image_localizer import localize_items, prune_assets
 from ..utils import (CATEGORIES_PATH, DATA_DIR, REPORTS_DIR, SETTINGS_PATH,
                      SOURCES_PATH, TEMPLATES_DIR, atomic_write,
                      atomic_write_text, precompress)
+from ..utils.html_sanitize import sanitize_fragment
 from ..utils.rolling_store import update_store
 from ..utils.textnorm import item_id
 
@@ -403,10 +404,28 @@ def _strip_html_summary_prefix(html_text: str, summary: str,
     return html_text
 
 
+def _materialize_content_html(items: list[dict]) -> int:
+    """把解析阶段缓存的原始正文 HTML 净化后写回 content_html。
+
+    只对最终展示（收录 + 待复核）的条目执行，避免为全部候选付
+    BeautifulSoup 的解析成本；原始 HTML 在此丢弃，绝不进入报告。
+    """
+    done = 0
+    for item in items:
+        raw = item.pop("content_html_raw", "")
+        if raw and not item.get("content_html"):
+            cleaned = sanitize_fragment(raw, item.get("url", ""))
+            if cleaned:
+                item["content_html"] = cleaned
+                done += 1
+    return done
+
+
 def build_json_items(items: list[dict]) -> list[dict]:
     """预处理条目为前端 JSON 格式"""
     result = []
     for item in items:
+        item.pop("content_html_raw", None)
         summary_zh = item.get("summary_zh") or ""
         summary_orig = item.get("summary", "") or ""
         # 译文可信（显式翻译成功）→ 用译文；否则若译文长度不及原文一半，
@@ -793,6 +812,7 @@ def generate_report():
     # 今日新增条目：单源/系列配额 → 相关性排序 → 总量上限。
     # 规则抽到 select_display_items()，翻译步骤复用同一份，避免两处漂移。
     accepted_today, review_items = select_display_items(items)
+    _materialize_content_html(accepted_today + review_items)
 
     # 正文图片本地化：只给**今天新增**的条目下载。窗口内旧条目的
     # content_html 已经是 /reports/assets/... 本地路径，重复跑不会产生
