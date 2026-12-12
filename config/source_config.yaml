@@ -216,11 +216,11 @@ sources:
   enabled: true
 - name: OWASP LLM Top 10
   group: 开发者社区
-  # 2026-12-11 停用：最新文章停在 2026-10
+  # 2026-12-12 重新启用（后台开启）；此前记录：2026-10 后停更
   url: https://genai.owasp.org/feed/
   type: rss
   language: en
-  enabled: false
+  enabled: true
   schedule: weekly
 - name: Okta Security Blog
   group: 安全厂商
