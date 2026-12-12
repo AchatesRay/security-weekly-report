@@ -345,6 +345,7 @@ python scripts/report_diff.py compare `
 
 核心技术细节：
 - **单一文件**：不再生成 `Security_Reports_mobile.html`，也无 UA 分流；旧 `_mobile.html` 链接在后台会 302 到同一份报告
+- **后台入口**：报告页右上角（主题按钮右侧）有齿轮按钮，新标签页打开后台；线上直达 `/admin/`（安全馆统一登录），本机 `python app.py server 8090` 打开的页面直达 `/config.html`；地址按页面路径运行时判断，不写死
 - **按需加载**：列表只内联标题/摘要等短字段，正文在选中后通过 `fetch('/reports/data_<item.ed>_item_<id>.json')` 动态加载（单篇约 20KB，`item.ed` 是该条单篇文件所在日期版本）；旧归档页里的分类 JSON 仍可作缓存兜底
 - **列表日期与 `new` 标记**：移动端列表行尾显示 `M.D` 日期（如 `11.21`，与桌面同一列）；当日新增条目（`first_seen` 等于报告日）在来源名前显示 `new` 徽标，桌面版一致；该标记由 `report_generator.build_brief_items()` 渲染时派生，不写入滚动库
 - **单篇文件拆分**：`report_generator.py` 只给当天新增/待复核条目写 `data_<edition>_item_<item_id>.json`，窗口内旧条目沿用各自版本的文件（`item.ed`），不每天重写 140 份正文；另写一份轻量 manifest 供保留期与运行审计核对条目集合
