@@ -189,6 +189,19 @@ def parse_api_semantic_scholar(source_info: dict, raw_text: str) -> list[dict]:
     return items
 
 
+def _api_ref_label(value) -> str:
+    """Datatracker 的外键字段是内部路径（/api/v1/group/group/1634/、
+    /api/v1/name/intendedstdlevelname/ps/），直接进摘要就是噪声。
+    取最后一节；纯数字 id 不可读，返回空。"""
+    if not value:
+        return ""
+    text = str(value)
+    if not text.startswith("/api/"):
+        return text
+    seg = text.rstrip("/").split("/")[-1]
+    return "" if seg.isdigit() else seg
+
+
 def parse_api_ietf(source_info: dict, raw_text: str) -> list[dict]:
     """解析 IETF Datatracker API 返回的 JSON"""
     try:
@@ -202,14 +215,12 @@ def parse_api_ietf(source_info: dict, raw_text: str) -> list[dict]:
             continue
         name = doc.get("name", "")
         link = f"https://datatracker.ietf.org/doc/{name}/" if name else ""
-        summary_parts = [f"状态: {doc.get('state', '未知')}"]
-        if doc.get("intended_std_level"):
-            summary_parts.append(f"标准级别: {doc['intended_std_level']}")
-        # Datatracker 的 group 字段是外键路径（/api/v1/group/group/1634/），
-        # 直接写进摘要就是纯噪声；拿不到可读名称时宁可不写。
-        group = doc.get("group")
-        if isinstance(group, str) and group.startswith("/api/"):
-            group = ""
+        state = _api_ref_label(doc.get("state"))
+        summary_parts = [f"状态: {state or '未知'}"]
+        level = _api_ref_label(doc.get("intended_std_level"))
+        if level:
+            summary_parts.append(f"标准级别: {level}")
+        group = _api_ref_label(doc.get("group"))
         if group:
             summary_parts.append(f"工作组: {group}")
         summary = " | ".join(summary_parts)
