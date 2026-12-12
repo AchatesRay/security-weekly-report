@@ -887,6 +887,8 @@ class ConfigHandler(http.server.SimpleHTTPRequestHandler):
             return self._get_category_order()
         elif path == "/api/config/source_status":
             return self._get_source_status()
+        elif path == "/api/config/translation_status":
+            return self._get_translation_status()
         elif path == "/api/config/security_keywords":
             return self._get_security_keywords()
         elif path == "/api/config/scoring_keywords":
@@ -1034,6 +1036,23 @@ class ConfigHandler(http.server.SimpleHTTPRequestHandler):
         status_path = _DATA_DIR / "fetch_status.json"
         status = read_json(status_path)
         send_json(self, {"ok": True, "status": status})
+
+    def _get_translation_status(self):
+        """最近一次翻译运行的实际渠道与统计（只读）。
+
+        配置里的 translate.provider 是“下次运行值”，data/translation_status.json
+        是“上次实际运行值”。后台两者都展示，避免把配置值当成已生效结果。
+        """
+        status_path = _DATA_DIR / "translation_status.json"
+        status = read_json(status_path)
+        mtime = ""
+        try:
+            mtime = datetime.fromtimestamp(
+                status_path.stat().st_mtime).isoformat(timespec="seconds")
+        except OSError:
+            pass
+        send_json(self, {"ok": bool(status), "status": status or None,
+                         "mtime": mtime})
 
     def _get_security_keywords(self):
         """读取关键字列表"""

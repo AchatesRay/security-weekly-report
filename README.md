@@ -8,7 +8,7 @@
 - **两阶段评分过滤** — 先快速筛掉无关内容，再完整评分分类，确保报告质量
 - **主题分类导航** — 顶部筛选条分两行：上行「收录 / 收藏 / 待复核」切换内容范围，下行「全部 + 6 个主题」（①AI/LLM 安全、②威胁情报与攻防对抗、③漏洞态势与供应链安全、④政策法规与标准框架、⑤产业动态与技术趋势、⑥数据安全与隐私保护）单行横滑筛选，主题计数随范围联动；报告按相关性从高到低排列；⑦ 产业与商业动态仍参与评分与后台「待复核」，但主题权重只有 0.15，不上报告页（`HIDDEN_REPORT_CATEGORIES`）
 - **AI 摘要生成** — 抽取式摘要（先洗掉网页噪声，再摘取最值得看的**一整段连续内容**，按句边界收尾），无需外部 API；长度可按分类分档，并标注「自动提炼 / 原文节选」
-- **自动翻译** — 非中文的**标题与摘要**自动翻译为中文（腾讯云 TMT API；**正文保持原文**）
+- **自动翻译** — 非中文的**标题与摘要**自动翻译为中文（腾讯云 TMT / 百度翻译，按 `settings.json` 的 `translate.provider` 选择；**正文保持原文**）
 - **双栏阅读工作台** — 桌面左索引右常驻正文；移动端单栏列表 + 全屏阅读层，底部固定「收藏 / 标记 / 返回」，系统返回键可关闭详情；正文末尾唯一的「阅读原文」入口在新标签页打开原站全文，原页阅读位置不受影响；桌面/移动共用同一份响应式 HTML；列表行显示发布日期（`M.D`），当日新增条目带 `new` 标记
 - **管理后台** — Web 界面管理信源、评分关键词、分类排序、管道启停
 - **文章收藏** — 详情页一键收藏，自动生成标签（分类 / CVE / 领域词 / 关键词），收藏内容以完整快照独立存放，可在「我的收藏」页搜索、筛选、改标签、写备注、删除与导出
@@ -94,7 +94,7 @@ SecurityInfo/
 │   │   ├── scorer.py             # 评分引擎：词级加权 + 位置加成 + 组合校验
 │   │   ├── fulltext_extractor.py # [步骤5] 短摘要文章原文抓取 + 正文清洗（BS4 解析）
 │   │   ├── llm_processor.py      # [步骤7] 摘要（清洗噪声 + 最优连续窗口抽取）
-│   │   ├── translator.py         # [步骤8] 非中文标题与摘要→中文（腾讯云 TMT）
+│   │   ├── translator.py         # [步骤8] 非中文标题与摘要→中文（腾讯云 TMT / 百度翻译）
 │   │   ├── report_generator.py   # [步骤9] Jinja2 单份响应式 HTML 报告生成（窗口级排版）
 │   │   ├── rolling_store.py      # 滚动条目库（跨天累加，data/state/rolling_items.json）
 │   │   └── retention.py          # 保留期清理（默认 14 天，不备份）
@@ -172,7 +172,7 @@ SecurityInfo/
 | 5 | fulltext\_extractor | `parsed_items.json` | `parsed_items.json`(原地增强) | 摘要 <300 字的文章抓取全文（并发 8，上限 20000 字），**含 SSRF 防护**；正文清洗为**先定位正文容器、再删模板**（删除时跳过正文容器及其祖先；语义容器内若明确正文类名占 60% 以上则取内层，论坛帖子另删广告/编辑备注/附件栏），只在块级标签边界换行以免把句子切碎；看雪 `<mark class="encrypted">` / `elink@` 链接在抽取时按站点算法解码成可点击地址；**文本与结构化 HTML 共用同一棵 DOM**，自研结果明显偏短时用 trafilatura 做**第二意见**（≥300 字、≥自研 1.5 倍才采用）；**同时产出白名单净化后的结构化正文 `content_html`**（供详情页渲染，图片在报告阶段本地化）；随后执行 **5.5 正文指纹去重 + 跨周台账过滤**（SimHash，Hamming≤3，72h 窗） | 中止（单条失败仅记录状态） |
 | 6 | keyword\_filter (stage2) | `parsed_items.json` | `classified_items.json` | 完整评分 + 领域分类 + 内容类型。**≥80 收录，50-79 待复核，<50 丢弃** | 中止 |
 | 7 | llm\_processor | `classified_items.json` | `enhanced_items.json` | 抽取式摘要：先洗掉网页噪声（导航/署名/分享/日期/聚合壳），再摘取**最值得看的连续一段**，按句边界收尾；长度按分类分档（`summary` 段），结果附来源标记 `ai_summary_kind` | 中止 |
-| 8 | translator | `enhanced_items.json` | `translated_items.json` | 腾讯云 TMT，把**非中文的标题与摘要**翻译为中文；**正文不翻译**（范围见 settings 的 `translate.fields`）；**只翻最终上屏条目**且译文落盘缓存（`data/state/translate_cache.json`），额度用完立即停止并标记 | 中止（无密钥时跳过并记录状态） |
+| 8 | translator | `enhanced_items.json` | `translated_items.json` | 腾讯云 TMT / 百度翻译（按 settings 的 `translate.provider` 选择），把**非中文的标题与摘要**翻译为中文；**正文不翻译**（范围见 settings 的 `translate.fields`）；**只翻最终上屏条目**且译文落盘缓存（`data/state/translate_cache.json`），额度用完立即停止并标记 | 中止（无密钥时跳过并记录状态） |
 | 9 | report\_generator | `translated_items.json` | `Security_Reports.html` + 报告清单 + 单篇正文 JSON | Jinja2 渲染**单份响应式 HTML**；只为**今天新增/待复核**条目生成单篇 `data_<edition>_item_<item_id>.json`（窗口内旧条目按其 `data_edition` 定位原文件，不重复重写），并写一份轻量 `data_<edition>_manifest.json`（id/标题/分类/来源/决策/正文哈希）；默认停写 all/review/cat 三族；**渲染成功后才写数据文件** | 中止（保留上一版报告） |
 
 > **跨周发布台账**：第 5 步的指纹去重只处理本轮内容；`data/state/published_ledger.json`

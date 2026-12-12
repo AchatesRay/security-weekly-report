@@ -332,7 +332,7 @@ td .btn-icon:hover { color:var(--danger); background:var(--danger-soft); }
       <div class="page-desc">配置评分引擎的权重、阈值、特征词库、歧义消解规则</div>
       <div class="card">
         <div class="card-title">收录阈值</div>
-        <div class="card-desc">低于此分值的文章直接丢弃，等于/高于此分值的收录进入周报</div>
+        <div class="card-desc">三档判定：分数 ≥ 收录阈值进入报告；≥ 复核阈值（当前 <span id="reviewThresholdVal">50</span> 分）进入「待复核」；低于复核阈值才丢弃。拖动滑块仅调整收录阈值。</div>
         <div class="flex gap" style="align-items:center">
           <span style="font-size:12px;color:var(--text-muted);min-width:60px">0 分 (丢弃)</span>
           <input type="range" id="acceptThreshold" min="10" max="90" step="1"
@@ -386,23 +386,31 @@ td .btn-icon:hover { color:var(--danger); background:var(--danger-soft); }
     <!-- Tab: 翻译配置 -->
     <div class="tab-content" id="tab-translate">
       <div class="page-title">🌐 翻译配置</div>
-      <div class="page-desc">配置翻译引擎参数</div>
+      <div class="page-desc">选择翻译渠道，并查看最近一次运行实际使用的渠道</div>
       <div class="card">
-        <div class="flex gap mb" style="align-items:center">
-          <span style="font-size:13px;font-weight:600">当前引擎</span>
-          <span class="badge badge-S" style="font-size:12px;padding:3px 10px">腾讯云 TMT</span>
+        <div class="flex gap mb" style="align-items:center;flex-wrap:wrap">
+          <span style="font-size:13px;font-weight:600">当前配置</span>
+          <span class="status-badge on" id="translateProviderBadge" style="font-size:12px;padding:3px 10px">读取中…</span>
+          <span class="text-muted" id="translateProviderHint" style="font-size:12px">（保存后下次运行管道生效）</span>
         </div>
         <div class="form-row">
+          <div class="form-group" style="max-width:180px">
+            <label>翻译渠道</label>
+            <select id="translateProvider" onchange="renderTranslateProvider(this.value)">
+              <option value="baidu">百度翻译</option>
+              <option value="tencent">腾讯云 TMT</option>
+            </select>
+          </div>
           <div class="form-group" style="max-width:120px">
             <label>超时时长（秒）</label>
             <input type="number" id="translateTimeout" min="3" max="30" value="8">
           </div>
         </div>
-        <div class="card-desc">
-          密钥<b>不在此处填写</b>：为避免密钥进入配置文件与版本库，腾讯云密钥只从环境变量
-          <code>TMT_SECRET_ID</code> / <code>TMT_SECRET_KEY</code>（兼容旧名
-          <code>TENCENT_SECRET_ID</code> / <code>TENCENT_SECRET_KEY</code>）或
-          <code>config/secrets.json</code> 读取。修改后需重启后台。
+        <div class="card-desc" id="translateKeyHint"></div>
+        <div class="card-desc" id="translateLastRun" style="margin-top:8px">上次运行：读取中…</div>
+        <div class="card-desc" style="margin-top:8px">
+          保存后<b>下次运行管道时生效</b>（每天 08:00 自动运行，或到「管道控制」手动运行），
+          无需重启后台。切换渠道后译文缓存按渠道隔离，首次会重新调用接口翻译当前窗口条目。
         </div>
       </div>
       <button class="btn btn-primary" onclick="saveSettings()">保存翻译配置</button>
@@ -552,6 +560,16 @@ function buildSourcesYaml(sources) {
 }
 
 var GROUP_ORDER = ['其他','安全媒体','安全厂商','AI厂商','国内信源','政府与CERT','开发者社区'];
+function groupOptions() {
+  // 固定顺序做基底，再把配置里出现的其他分组补进来（如学术论文/标准框架），
+  // 避免下拉框缺少选项、现有信源被显示成“其他”。
+  var out = GROUP_ORDER.slice();
+  _sources.forEach(function(s) {
+    var g = s.group || '其他';
+    if (out.indexOf(g) === -1) out.push(g);
+  });
+  return out;
+}
 var GROUP_NAMES = {'安全媒体':'安全媒体','安全厂商':'安全厂商','AI厂商':'AI厂商','国内信源':'国内信源','政府与CERT':'政府与CERT','开发者社区':'开发者社区','其他':'其他'};
 
 function renderSourceStatus(i) {
@@ -581,8 +599,9 @@ function renderSources() {
 
   var groups = {};
   _sources.forEach(function(s) { var g = s.group || '其他'; if (!groups[g]) groups[g] = []; groups[g].push(s); });
+  var order = groupOptions();
   var sortedGroups = Object.keys(groups).sort(function(a,b) {
-    var ai = GROUP_ORDER.indexOf(a); var bi = GROUP_ORDER.indexOf(b);
+    var ai = order.indexOf(a); var bi = order.indexOf(b);
     return (ai===-1?999:ai) - (bi===-1?999:bi);
   });
 
@@ -639,7 +658,7 @@ function renderSources() {
         '<td class="url-cell" title="' + escAttr(s.url) + '"><input value="' + escAttr(s.url) + '" onchange="_sources[' + i + '].url=this.value;dirtySources=true"></td>' +
         '<td><select onchange="_sources[' + i + '].type=this.value;dirtySources=true"><option value="rss"' + (s.type==='rss'?' selected':'') + '>RSS</option><option value="api"' + (s.type==='api'?' selected':'') + '>API</option><option value="scraper"' + (s.type==='scraper'?' selected':'') + '>爬虫</option></select></td>' +
         '<td><select onchange="_sources[' + i + '].language=this.value;dirtySources=true"><option value="en"' + (s.language==='en'?' selected':'') + '>EN</option><option value="zh"' + (s.language==='zh'?' selected':'') + '>ZH</option></select></td>' +
-        '<td><select onchange="_sources[' + i + '].group=this.value;dirtySources=true">' + GROUP_ORDER.map(function(g){ return '<option value="' + g + '"' + (s.group===g?' selected':'') + '>' + g + '</option>'; }).join('') + '</select></td>' +
+        '<td><select onchange="_sources[' + i + '].group=this.value;dirtySources=true">' + groupOptions().map(function(g){ return '<option value="' + g + '"' + (s.group===g?' selected':'') + '>' + g + '</option>'; }).join('') + '</select></td>' +
         '<td><button class="btn-icon" onclick="removeSource(' + i + ')" title="删除此信源">✕</button></td>' +
         '</tr>';
     });
@@ -856,6 +875,30 @@ function saveKwMgr() {
 
 // -- Settings (dedup + translate) --
 
+function providerLabel(provider) {
+  return provider === 'tencent' ? '腾讯云 TMT' : '百度翻译';
+}
+
+function renderTranslateProvider(value) {
+  var t = (_settings && _settings.translate) || {};
+  var configured = (t.provider === 'tencent') ? 'tencent' : 'baidu';
+  var p = value || configured;
+  var sel = document.getElementById('translateProvider');
+  if (sel) sel.value = p;
+  var badge = document.getElementById('translateProviderBadge');
+  if (badge) {
+    badge.textContent = providerLabel(p);
+    badge.style.background = p === 'tencent' ? 'var(--accent-soft)' : 'var(--success-soft)';
+    badge.style.color = p === 'tencent' ? 'var(--accent)' : 'var(--success)';
+  }
+  var hint = document.getElementById('translateKeyHint');
+  if (hint) {
+    hint.innerHTML = p === 'tencent'
+      ? '密钥<b>不在此处填写</b>：腾讯云密钥从环境变量 <code>TMT_SECRET_ID</code> / <code>TMT_SECRET_KEY</code>（兼容旧名 <code>TENCENT_SECRET_ID</code> / <code>TENCENT_SECRET_KEY</code>）或 <code>config/secrets.json</code> 读取。'
+      : '密钥<b>不在此处填写</b>：百度翻译密钥从环境变量 <code>BAIDU_APPID</code> / <code>BAIDU_KEY</code> 或 <code>config/secrets.json</code> 读取。';
+  }
+}
+
 function renderSettings() {
   var d = (_settings && _settings.dedup) || {};
   var t = (_settings && _settings.translate) || {};
@@ -863,25 +906,56 @@ function renderSettings() {
   document.getElementById('thresholdVal').textContent = d.similarity_threshold || 75;
   document.getElementById('maxDays').value = d.max_days || 7;
   document.getElementById('translateTimeout').value = t.timeout || 8;
+  renderTranslateProvider();
+}
+
+function loadTranslationStatus() {
+  api('GET', '/api/config/translation_status').then(function(r) {
+    var el = document.getElementById('translateLastRun');
+    if (!el) return;
+    if (!r.ok || !r.status) {
+      el.textContent = '上次运行：暂无翻译运行记录';
+      return;
+    }
+    var st = r.status;
+    var parts = [];
+    if (typeof st.api_calls === 'number') parts.push('接口调用 ' + st.api_calls + ' 次');
+    if (typeof st.cache_hits === 'number') parts.push('缓存命中 ' + st.cache_hits + ' 次');
+    if (st.failures) parts.push('失败 ' + st.failures + ' 条');
+    var suffix = parts.length ? '（' + parts.join('，') + '）' : '';
+    var when = r.mtime ? ' · ' + r.mtime.replace('T', ' ').slice(0, 16) : '';
+    var configured = ((_settings && _settings.translate) || {}).provider || 'baidu';
+    var warn = (st.provider && st.provider !== configured) ? '；与当前配置不同，下次运行生效' : '';
+    el.textContent = '上次运行实际使用：' + (st.provider_label || providerLabel(st.provider)) + when + suffix + warn;
+  }).catch(function() {});
 }
 
 function saveSettings() {
   // 只提交本页可编辑的字段；后端会与现有 settings.json 深合并，
   // 不再整份覆盖（否则滚动窗口/图片/抓取限速等段落会被抹掉）。
   var t = (_settings && _settings.translate) || {};
+  var providerEl = document.getElementById('translateProvider');
+  var provider = providerEl ? providerEl.value : (t.provider === 'tencent' ? 'tencent' : 'baidu');
   var settings = {
     dedup: {
       similarity_threshold: parseInt(document.getElementById('similarityThreshold').value),
       max_days: parseInt(document.getElementById('maxDays').value),
     },
     translate: {
+      provider: provider,
       timeout: parseInt(document.getElementById('translateTimeout').value),
       fields: (t.fields && t.fields.length) ? t.fields : ['title', 'ai_summary'],
     },
   };
   api('PUT', '/api/config/settings', { settings: settings }).then(function(r) {
-    if (r.ok) toast('设置已保存', 'success');
-    else toast(r.error || '保存失败', 'error');
+    if (r.ok) {
+      if (r.settings) _settings = r.settings;
+      renderSettings();
+      loadTranslationStatus();
+      toast('设置已保存，下次运行管道生效', 'success');
+    } else {
+      toast(r.error || '保存失败', 'error');
+    }
   });
 }
 
@@ -922,6 +996,8 @@ function loadScoringConfig() {
       var at = t.accept_threshold || t.direct_accept || 50;
       document.getElementById('acceptThreshold').value = at;
       updateThresholdHint(at);
+      var rtEl = document.getElementById('reviewThresholdVal');
+      if (rtEl) rtEl.textContent = t.review_threshold || 50;
       toast('评分配置已加载', 'success');
     } else {
       toast('加载失败: ' + (r.error || '未知错误'), 'error');
@@ -1016,7 +1092,9 @@ function loadAll() {
     api('GET', '/api/config/settings').then(function(r) { if (r.ok) _settings = r.settings; renderSettings(); }),
     api('GET', '/api/config/source_status').then(function(r) { if (r.ok) _sourceStatus = r.status || {}; renderSources(); }),
     api('GET', '/api/config/scoring_keywords').then(function(r) { if (r.ok) { _scoringConfig = r.config; var editor = document.getElementById('scoringEditor'); if (editor) editor.value = JSON.stringify(r.config, null, 2); renderKeywordManager(); } }),
-  ]).catch(function(e) {
+  ]).then(function() {
+    loadTranslationStatus();
+  }).catch(function(e) {
     toast('无法加载配置，请确认 config_server.py 已启动', 'error');
     console.error(e);
   });
