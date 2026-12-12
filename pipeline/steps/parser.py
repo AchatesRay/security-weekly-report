@@ -205,8 +205,13 @@ def parse_api_ietf(source_info: dict, raw_text: str) -> list[dict]:
         summary_parts = [f"状态: {doc.get('state', '未知')}"]
         if doc.get("intended_std_level"):
             summary_parts.append(f"标准级别: {doc['intended_std_level']}")
-        if doc.get("group"):
-            summary_parts.append(f"工作组: {doc['group']}")
+        # Datatracker 的 group 字段是外键路径（/api/v1/group/group/1634/），
+        # 直接写进摘要就是纯噪声；拿不到可读名称时宁可不写。
+        group = doc.get("group")
+        if isinstance(group, str) and group.startswith("/api/"):
+            group = ""
+        if group:
+            summary_parts.append(f"工作组: {group}")
         summary = " | ".join(summary_parts)
         published = doc.get("time", "")
         items.append({

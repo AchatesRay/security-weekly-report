@@ -41,7 +41,9 @@ sources:
   url: https://www.cisecurity.org/feed/advisories
   type: rss
   language: en
-  enabled: true
+  # 2026-12-12 停用：缓存 50 条 100% 命中“漏洞通告/补丁/复现”封顶，
+  # 按选文口径永远进不了报告；保留配置便于日后恢复。
+  enabled: false
 - name: CSO Online
   group: 安全媒体
   url: https://www.csoonline.com/feed
@@ -85,7 +87,9 @@ sources:
   url: https://www.welivesecurity.com/feed/
   type: rss
   language: en
+  # 2026-12-12 降为周更：feed 最近一篇停在 11-19，窗口内 0 条。
   enabled: true
+  schedule: weekly
 - name: Elastic Security Blog
   group: 安全厂商
   url: https://www.elastic.co/blog/feed
@@ -97,7 +101,8 @@ sources:
   url: https://www.exploit-db.com/rss.xml
   type: rss
   language: en
-  enabled: true
+  # 2026-12-12 停用：feed 最近一篇停在 2026-11-11（32 天），且利用库属不收类型。
+  enabled: false
   schedule: weekly
 - name: Fortinet Blog
   group: 安全厂商
@@ -175,7 +180,8 @@ sources:
   url: https://krebsonsecurity.com/feed/
   type: rss
   language: en
-  enabled: true
+  # 2026-12-12 停用：80% 命中“泄露/攻击事件 + 漏洞通告”封顶，窗口内 0 条。
+  enabled: false
   schedule: weekly
 - name: MSRC
   group: 安全厂商
@@ -213,7 +219,9 @@ sources:
   url: https://www.nist.gov/blogs/cybersecurity-insights/rss.xml
   type: rss
   language: en
+  # 2026-12-12 降为周更：多为机构通讯/盘点稿，窗口内 0 条。
   enabled: true
+  schedule: weekly
 - name: OWASP LLM Top 10
   group: 开发者社区
   # 2026-12-12 重新启用（后台开启）；此前记录：2026-10 后停更
@@ -227,7 +235,9 @@ sources:
   url: https://developer.okta.com/feed.xml
   type: rss
   language: en
+  # 2026-12-12 降为周更：最近一篇 11-23（近三周无更新），窗口内 0 条。
   enabled: true
+  schedule: weekly
 - name: OpenAI Blog
   group: AI厂商
   url: https://openai.com/news/rss.xml
@@ -246,7 +256,9 @@ sources:
   url: https://www.paloaltonetworks.com/blog/feed/
   type: rss
   language: en
+  # 2026-12-12 降为周更：日更但窗口内 0 条产出。
   enabled: true
+  schedule: weekly
 - name: Qualys Blog
   group: 安全厂商
   url: https://blog.qualys.com/feed
@@ -286,7 +298,9 @@ sources:
   url: https://blog.sekoia.io/feed
   type: rss
   language: en
+  # 2026-12-12 降为周更：约 1/4 稿件命中封顶，窗口内 0 条。
   enabled: true
+  schedule: weekly
 - name: SentinelOne Blog
   group: 安全厂商
   url: https://www.sentinelone.com/blog/feed/
@@ -307,7 +321,9 @@ sources:
   url: https://www.sophos.com/en-us/blog/feed
   type: rss
   language: en
+  # 2026-12-12 降为周更：67% 稿件命中封顶，历史失败率 77%，窗口内 0 条。
   enabled: true
+  schedule: weekly
   user_agent: "FeedFetcher-Google; (+http://www.google.com/feedfetcher.html)"
 - name: The Cyber Express
   group: 安全媒体
@@ -349,7 +365,9 @@ sources:
   url: https://www.withsecure.com/feed
   type: rss
   language: en
+  # 2026-12-12 降为周更：最近一篇 12-03，窗口内 0 条。
   enabled: true
+  schedule: weekly
 - name: Wiz Blog
   group: 安全厂商
   url: https://www.wiz.io/blog/rss
@@ -362,10 +380,11 @@ sources:
   # 2026-12-11 修正：/rss/ 已返回 HTML；/rss/published/ 实测 200 条 XML。
   # published feed 全是 ZDI-xx-xxxx 漏洞通告，按选文口径（漏洞通告/补丁/复现
   # 直接丢弃）在源级过滤；保留源配置观察后续是否出现研究文章。
+  # 2026-12-12 停用：观察一个月仍 94% 封顶、窗口内 0 条，不再占抓取名额。
   url: https://www.zerodayinitiative.com/rss/published/
   type: rss
   language: en
-  enabled: true
+  enabled: false
   schedule: weekly
   title_exclude:
     - '^ZDI-\d{2}-\d{4}'
@@ -452,7 +471,8 @@ sources:
   url: https://www.troyhunt.com/rss/
   type: rss
   language: en
-  enabled: true
+  # 2026-12-12 停用：67% 命中封顶（周末阅读/数据泄露为主），窗口内 0 条。
+  enabled: false
   schedule: weekly
 - name: PortSwigger Research
   group: 安全厂商
@@ -473,7 +493,9 @@ sources:
   url: https://www.varonis.com/feeds/rss.xml
   type: rss
   language: en
+  # 2026-12-12 降为周更：历史失败率 46%，窗口内 0 条。
   enabled: true
+  schedule: weekly
 - name: F-Secure Blog
   group: 安全厂商
   # 2026-12-11 停用：品牌并入 WithSecure，blog.f-secure.com/feed 返回 HTML；
@@ -488,7 +510,9 @@ sources:
   url: https://www.praetorian.com/blog/feed/
   type: rss
   language: en
+  # 2026-12-12 降为周更：最近一篇 11-24，窗口内 0 条。
   enabled: true
+  schedule: weekly
 - name: Cynet Blog
   group: 安全厂商
   url: https://www.cynet.com/blog/feed/
@@ -503,7 +527,10 @@ sources:
   enabled: true
 - name: IETF Datatracker
   group: 标准框架
-  url: https://datatracker.ietf.org/api/v1/doc/document/?limit=50&order_by=-id&format=json
+  # 2026-12-12 修正：原查询是“最新 50 份任意文档”，实测混入半导体编译器、
+  # 会议纪要、bluesheets 等无关内容且占满单源 8 条上限。
+  # 改为只取 IETF 安全领域（group__parent__acronym=sec）的草案。
+  url: https://datatracker.ietf.org/api/v1/doc/document/?group__parent__acronym=sec&type=draft&limit=50&order_by=-id&format=json
   type: api
   language: en
   enabled: true
@@ -989,7 +1016,10 @@ sources:
   url: https://www.antiy.cn/research/
   type: scraper
   language: zh
+  # 2026-12-12 降为周更：实测抓到的 4 条均为事件分析/漏洞风险提示，
+  # 全部命中封顶规则，窗口内 0 条；降频观察是否出现方法论类稿件。
   enabled: true
+  schedule: weekly
   timeout: 60
   scraper_config:
     article_selector: "div.value-box"
