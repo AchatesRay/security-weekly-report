@@ -111,6 +111,7 @@ td .btn-icon:hover { color:var(--danger); background:var(--danger-soft); }
 .fetch-status .dot.warn { background:#d97706; }
 .fetch-status .dot.fail { background:var(--danger); }
 .fetch-status .dot.na { background:var(--border); }
+.source-meta { font-size:11px; color:var(--text-muted); margin-top:2px; white-space:nowrap; }
 .fetch-status .fail-text { color:var(--danger); }
 /* Tooltip on hover */
 .fetch-status .tooltip {
@@ -223,6 +224,7 @@ td .btn-icon:hover { color:var(--danger); background:var(--danger-soft); }
                 <th style="width:80px;background:var(--surface)">获取状态</th>
                 <th style="background:var(--surface)">URL</th>
                 <th style="width:78px;background:var(--surface)">类型</th>
+                <th style="width:66px;background:var(--surface)">频率</th>
                 <th style="width:64px;background:var(--surface)">语言</th>
                 <th style="width:12%;background:var(--surface)">分类</th>
                 <th style="width:34px;background:var(--surface)"></th>
@@ -452,6 +454,9 @@ td .btn-icon:hover { color:var(--danger); background:var(--danger-soft); }
 // -- State --
 var _sources = [];
 var _sourceStatus = {};
+var _sourceHealth = {};
+var _sourceYield = {};
+var _yieldWindow = 14;
 var _settings = { dedup: {}, translate: {} };
 var _catNames = ['① AI/LLM 安全','② 威胁情报与攻防对抗','③ 漏洞态势与供应链安全','④ 政策法规与标准框架','⑤ 产业动态与技术趋势','⑥ 数据安全与隐私保护','⑦ 产业与商业动态'];
 // 通过 Caddy 的 /admin/* 访问时，接口也走同一前缀；本机直连时前缀为空。
@@ -506,7 +511,7 @@ function parseSources(yaml) {
     var m = line.match(/^-\s+name:\s*(.+)$/);
     if (m) {
       if (current) sources.push(current);
-      current = { name: m[1].trim(), url: '', type: 'rss', language: 'en', group: '其他', enabled: true, _raw: [line] };
+      current = { name: m[1].trim(), url: '', type: 'rss', language: 'en', group: '其他', enabled: true, schedule: 'daily', _raw: [line] };
       return;
     }
     if (!current) {
@@ -523,6 +528,8 @@ function parseSources(yaml) {
       kv = line.match(/^\s+language:\s*(.+)$/); if (kv) current.language = kv[1].trim();
       kv = line.match(/^\s+group:\s*(.+)$/); if (kv) current.group = kv[1].trim();
       kv = line.match(/^\s+enabled:\s*(.+)$/); if (kv) current.enabled = kv[1].trim() === 'true';
+      kv = line.match(/^\s+schedule:\s*(.+)$/); if (kv) current.schedule = kv[1].trim();
+      if (/^\s+pass_through:/.test(line)) current._pt = true;
     }
   });
   if (current) sources.push(current);
@@ -542,6 +549,13 @@ function setSourceField(lines, key, value) {
   lines.splice(at, 0, '  ' + key + ': ' + value);
 }
 
+function removeSourceField(lines, key) {
+  var re = new RegExp('^\\s*' + key + ':\\s*');
+  for (var i = 0; i < lines.length; i++) {
+    if (re.test(lines[i])) { lines.splice(i, 1); return; }
+  }
+}
+
 function buildSourcesYaml(sources) {
   var lines = _sourcesHeader.concat(['sources:']);
   sources.forEach(function(s) {
@@ -555,6 +569,12 @@ function buildSourcesYaml(sources) {
     setSourceField(block, 'type', s.type);
     setSourceField(block, 'language', s.language);
     setSourceField(block, 'enabled', s.enabled ? 'true' : 'false');
+    // 只为周更源写 schedule；日更是默认值，写出来只会让配置文件多出几十行噪声
+    if (s.schedule === 'weekly') {
+      setSourceField(block, 'schedule', 'weekly');
+    } else {
+      removeSourceField(block, 'schedule');
+    }
     // 去掉块尾多余空行，然后补一个空行分隔下一个信源
     while (block.length > 1 && !block[block.length - 1].trim()) block.pop();
     lines = lines.concat(block);
@@ -577,9 +597,32 @@ function groupOptions() {
 }
 var GROUP_NAMES = {'安全媒体':'安全媒体','安全厂商':'安全厂商','AI厂商':'AI厂商','国内信源':'国内信源','政府与CERT':'政府与CERT','开发者社区':'开发者社区','其他':'其他'};
 
+function fmtAgo(iso) {
+  if (!iso) return '';
+  var t = Date.parse(iso);
+  if (!t) return '';
+  var h = (Date.now() - t) / 3600000;
+  if (h < 1) return '1 小时内';
+  if (h < 24) return Math.round(h) + ' 小时前';
+  return Math.round(h / 24) + ' 天前';
+}
+
+function sourceMetaLine(s) {
+  var h = _sourceHealth[s.name] || {};
+  var parts = [];
+  if (h.last_success) parts.push('上次成功 ' + fmtAgo(h.last_success));
+  if (typeof _sourceYield[s.name] === 'number') {
+    parts.push('近' + _yieldWindow + '天 ' + _sourceYield[s.name] + ' 条');
+  } else if (s._pt) {
+    parts.push('仅进待复核');
+  }
+  return parts.length ? '<div class="source-meta">' + parts.join(' · ') + '</div>' : '';
+}
+
 function renderSourceStatus(i) {
   var s = _sources[i];
   var st = _sourceStatus[s.name];
+  var h = _sourceHealth[s.name] || {};
   if (!st) {
     return s.enabled
       ? '<span class="fetch-status" title="观察名单或本轮未抓取"><span class="dot na"></span>未抓取</span>'
@@ -594,7 +637,7 @@ function renderSourceStatus(i) {
   if (st.status === 'backoff') {
     return '<span class="fetch-status" title="连续失败退避中"><span class="dot warn"></span>退避中</span>';
   }
-  var reason = st.error || '未知错误';
+  var reason = st.error || h.last_error || '未知错误';
   return '<span class="fetch-status"><span class="dot fail"></span><span class="fail-text">失败</span><span class="tooltip">' + esc(reason) + '</span></span>';
 }
 
@@ -621,10 +664,15 @@ function renderSources() {
     else if (st.status === 'not_modified') cachedCount++;
     else failCount++;
   });
+  var zeroCount = 0;
+  enabledSources.forEach(function(s) {
+    if (!s._pt && typeof _sourceYield[s.name] === 'number' && _sourceYield[s.name] === 0) zeroCount++;
+  });
   document.getElementById('sourceStats').textContent =
     '｜启用 ' + enabledSources.length + ' 个｜成功 ' + successCount +
     '｜未变更 ' + cachedCount + '｜失败 ' + failCount +
-    '｜未抓取 ' + pendingCount + '｜停用 ' + disabledCount;
+    '｜未抓取 ' + pendingCount + '｜停用 ' + disabledCount +
+    '｜窗口中零产出 ' + zeroCount + ' 个';
 
   var html = '';
   var visibleCount = 0;
@@ -649,9 +697,9 @@ function renderSources() {
     var en = items.filter(function(s){ return s.enabled; }).length;
     var fEn = filtered.filter(function(s){ return s.enabled; }).length;
     if (q) {
-      html += '<tr class="group-header"><td colspan="8">' + esc(gName) + ' <span class="text-muted">(' + fEn + '/' + filtered.length + ' 已启用)</span></td></tr>';
+      html += '<tr class="group-header"><td colspan="9">' + esc(gName) + ' <span class="text-muted">(' + fEn + '/' + filtered.length + ' 已启用)</span></td></tr>';
     } else {
-      html += '<tr class="group-header"><td colspan="8">' + esc(gName) + ' <span class="text-muted">(' + en + '/' + items.length + ' 已启用)</span></td></tr>';
+      html += '<tr class="group-header"><td colspan="9">' + esc(gName) + ' <span class="text-muted">(' + en + '/' + items.length + ' 已启用)</span></td></tr>';
     }
     filtered.forEach(function(s) {
       var i = _sources.indexOf(s);
@@ -659,9 +707,10 @@ function renderSources() {
       html += '<tr>' +
         '<td><label class="toggle"><input type="checkbox" ' + (s.enabled?'checked':'') + ' onchange="toggleSource(' + i + ')"><span class="toggle-slider"></span></label></td>' +
         '<td><input value="' + escAttr(s.name) + '" onchange="_sources[' + i + '].name=this.value;dirtySources=true" class="name-input"></td>' +
-        '<td>' + renderSourceStatus(i) + '</td>' +
+        '<td>' + renderSourceStatus(i) + sourceMetaLine(s) + '</td>' +
         '<td class="url-cell" title="' + escAttr(s.url) + '"><input value="' + escAttr(s.url) + '" onchange="_sources[' + i + '].url=this.value;dirtySources=true"></td>' +
         '<td><select onchange="_sources[' + i + '].type=this.value;dirtySources=true"><option value="rss"' + (s.type==='rss'?' selected':'') + '>RSS</option><option value="api"' + (s.type==='api'?' selected':'') + '>API</option><option value="scraper"' + (s.type==='scraper'?' selected':'') + '>爬虫</option></select></td>' +
+        '<td><select onchange="_sources[' + i + '].schedule=this.value;dirtySources=true"><option value="daily"' + (s.schedule==='weekly'?'':' selected') + '>日更</option><option value="weekly"' + (s.schedule==='weekly'?' selected':'') + '>周更</option></select></td>' +
         '<td><select onchange="_sources[' + i + '].language=this.value;dirtySources=true"><option value="en"' + (s.language==='en'?' selected':'') + '>EN</option><option value="zh"' + (s.language==='zh'?' selected':'') + '>ZH</option></select></td>' +
         '<td><select onchange="_sources[' + i + '].group=this.value;dirtySources=true">' + groupOptions().map(function(g){ return '<option value="' + g + '"' + (s.group===g?' selected':'') + '>' + g + '</option>'; }).join('') + '</select></td>' +
         '<td><button class="btn-icon" onclick="removeSource(' + i + ')" title="删除此信源">✕</button></td>' +
@@ -670,7 +719,7 @@ function renderSources() {
   });
 
   if (!html) {
-    html = '<tr><td colspan="8" style="padding:24px;text-align:center;color:var(--text-muted)">无匹配信源</td></tr>';
+    html = '<tr><td colspan="9" style="padding:24px;text-align:center;color:var(--text-muted)">无匹配信源</td></tr>';
   }
 
   tbody.innerHTML = html;
@@ -1117,7 +1166,15 @@ function loadAll() {
   Promise.all([
     api('GET', '/api/config/sources').then(function(r) { if (r.yaml) _sources = parseSources(r.yaml); renderSources(); }),
     api('GET', '/api/config/settings').then(function(r) { if (r.ok) _settings = r.settings; renderSettings(); }),
-    api('GET', '/api/config/source_status').then(function(r) { if (r.ok) _sourceStatus = r.status || {}; renderSources(); }),
+    api('GET', '/api/config/source_status').then(function(r) {
+      if (r.ok) {
+        _sourceStatus = r.status || {};
+        _sourceHealth = r.health || {};
+        _sourceYield = r.yield || {};
+        _yieldWindow = r.window_days || 14;
+      }
+      renderSources();
+    }),
     api('GET', '/api/config/scoring_keywords').then(function(r) { if (r.ok) { _scoringConfig = r.config; var editor = document.getElementById('scoringEditor'); if (editor) editor.value = JSON.stringify(r.config, null, 2); syncScoringControls(r.config); renderKeywordManager(); } }),
   ]).then(function() {
     loadTranslationStatus();

@@ -33,7 +33,7 @@ import subprocess
 import http.server
 import urllib.parse
 from pathlib import Path
-from datetime import datetime
+from datetime import datetime, timedelta
 from io import BytesIO
 
 # 从 .env 文件加载环境变量（如果存在）
@@ -48,6 +48,7 @@ SERVER_DIR = Path(__file__).resolve().parent
 _PROJECT_DIR = None
 _CONFIG_DIR = None
 _DATA_DIR = None
+_STATE_DIR = None
 _REPORT_DIR = None
 _SETTINGS_PATH = None
 _SOURCES_PATH = None
@@ -70,7 +71,7 @@ _STATIC_ALLOW_PREFIXES = ("reports/", "pipeline/assets/")
 
 
 def _init_paths(project_dir: str | None = None):
-    global _PROJECT_DIR, _CONFIG_DIR, _DATA_DIR, _REPORT_DIR
+    global _PROJECT_DIR, _CONFIG_DIR, _DATA_DIR, _STATE_DIR, _REPORT_DIR
     global _SETTINGS_PATH, _SOURCES_PATH, _CATEGORIES_PATH
     global _PIPELINE_LOG_PATH, _SCORING_KEYWORDS_PATH, _FAVORITES
     global _ANNOTATIONS
@@ -81,6 +82,7 @@ def _init_paths(project_dir: str | None = None):
         sys.path.insert(0, str(_PROJECT_DIR))
     _CONFIG_DIR = _PROJECT_DIR / "config"
     _DATA_DIR = _PROJECT_DIR / "data"
+    _STATE_DIR = _DATA_DIR / "state"
     _REPORT_DIR = _PROJECT_DIR / "reports"
     _SETTINGS_PATH = _CONFIG_DIR / "settings.json"
     _SOURCES_PATH = _CONFIG_DIR / "source_config.yaml"
@@ -1047,9 +1049,41 @@ class ConfigHandler(http.server.SimpleHTTPRequestHandler):
         send_json(self, {"ok": ok})
 
     def _get_source_status(self):
-        status_path = _DATA_DIR / "fetch_status.json"
-        status = read_json(status_path)
-        send_json(self, {"ok": True, "status": status})
+        """信源观测：今日抓取状态 + 跨轮健康 + 滚动窗口产出。
+
+        fetch_status.json 只记录“本轮实际抓过的源”，周更源未到期时不在其中，
+        只看它会把周更源全显示成“未抓取”。这里合并 source_health 的
+        last_success / last_error，并按滚动库统计窗口内产出，用来区分
+        “抓取失败”与“抓到了但没内容”两种完全不同的情况。
+        """
+        status = read_json(_DATA_DIR / "fetch_status.json") or {}
+        health = read_json(_DATA_DIR / "source_health.json") or {}
+        health.pop("__meta__", None)
+
+        window_days = 14
+        try:
+            rolling_cfg = (read_json(_SETTINGS_PATH).get("report") or {}).get("rolling") or {}
+            window_days = int(rolling_cfg.get("window_days", 14) or 14)
+        except Exception:
+            pass
+
+        counts = {}
+        rolling = read_json(_STATE_DIR / "rolling_items.json") or {}
+        items = rolling.get("items") if isinstance(rolling, dict) else []
+        if isinstance(items, list):
+            cutoff = (datetime.now() - timedelta(days=window_days)).isoformat()
+            for it in items:
+                if not isinstance(it, dict):
+                    continue
+                first_seen = str(it.get("first_seen") or "")
+                if first_seen and first_seen < cutoff:
+                    continue
+                name = it.get("source_name")
+                if name:
+                    counts[name] = counts.get(name, 0) + 1
+
+        send_json(self, {"ok": True, "status": status, "health": health,
+                         "yield": counts, "window_days": window_days})
 
     def _get_translation_status(self):
         """最近一次翻译运行的实际渠道与统计（只读）。

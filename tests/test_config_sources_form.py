@@ -62,14 +62,19 @@ process.stdout.write(JSON.stringify({
             self.assertEqual(proc.returncode, 0, proc.stderr)
             checks = json.loads(proc.stdout)
             data = yaml.safe_load(out.read_text(encoding="utf-8"))
+        # 周更源数量随配置变动，不写死；按源文件实际值校验往返一致
+        original = yaml.safe_load(
+            (ROOT / "config/source_config.yaml").read_text(encoding="utf-8"))
+        expected_weekly = sum(1 for s in original["sources"]
+                              if s.get("schedule") == "weekly")
         self.assertEqual(checks["sources"], len(data["sources"]))
-        self.assertEqual(checks["schedule"], 52)
+        self.assertEqual(checks["schedule"], expected_weekly)
         self.assertGreaterEqual(checks["scraper_config"], 1)
         self.assertGreaterEqual(checks["title_exclude"], 1)
         self.assertGreaterEqual(checks["timeout"], 1)
         self.assertTrue(checks["header"])
         self.assertEqual(sum(1 for s in data["sources"]
-                             if s.get("schedule") == "weekly"), 52)
+                             if s.get("schedule") == "weekly"), expected_weekly)
 
 
 if __name__ == "__main__":
