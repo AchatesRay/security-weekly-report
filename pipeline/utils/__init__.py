@@ -29,7 +29,6 @@ DATA_DIR = PROJECT_ROOT / "data"
 CONFIG_DIR = PROJECT_ROOT / "config"
 REPORTS_DIR = PROJECT_ROOT / "reports"
 TEMPLATES_DIR = PROJECT_ROOT / "templates"
-ASSETS_DIR = PROJECT_ROOT / "pipeline" / "assets"
 
 SECRETS_PATH = CONFIG_DIR / "secrets.json"
 SETTINGS_PATH = CONFIG_DIR / "settings.json"

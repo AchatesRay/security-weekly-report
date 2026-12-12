@@ -67,7 +67,7 @@ AUTH_LOCKOUT_SECONDS = 300                # 触发上限后的锁定时长
 
 # 静态文件白名单：仅这些前缀/文件可被直接下载
 _STATIC_ALLOW_EXACT = frozenset({"server/config.html", "server/bookmarks.html"})
-_STATIC_ALLOW_PREFIXES = ("reports/", "pipeline/assets/")
+_STATIC_ALLOW_PREFIXES = ("reports/",)
 
 
 def _init_paths(project_dir: str | None = None):

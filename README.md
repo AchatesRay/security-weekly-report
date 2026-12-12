@@ -101,9 +101,6 @@ SecurityInfo/
 │   ├── utils/                    # 工具函数
 │   │   ├── __init__.py           # atomic_write, precompress, load_secrets
 │   │   └── scraper.py            # HTTP 静态页面爬虫（被 fetcher/parser 调用）
-│   └── assets/                   # 旧版移动端静态资产（已停用）
-│       ├── mobile.css            # 旧版移动端样式，仅供回滚参考
-│       └── mobile.js             # 旧版移动端交互，不再注入报告
 │
 ├── server/                       # 后台与公网 API
 │   ├── config_server.py          # 本机管理后台（配置/管道/报告，默认 8090）
