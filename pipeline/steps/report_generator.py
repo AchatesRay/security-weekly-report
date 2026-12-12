@@ -39,8 +39,6 @@ from ..utils.textnorm import item_id
 CLASSIFIED_ITEMS_PATH = DATA_DIR / "classified_items.json"
 TRANSLATED_ITEMS_PATH = DATA_DIR / "translated_items.json"
 ENHANCED_ITEMS_PATH = DATA_DIR / "enhanced_items.json"
-FETCH_STATUS_PATH = DATA_DIR / "fetch_status.json"
-SOURCE_HEALTH_PATH = DATA_DIR / "source_health.json"
 LATEST_REPORT = REPORTS_DIR / "Security_Reports.html"
 
 UNCLASSIFIED = "未分类"
@@ -62,16 +60,6 @@ DEFAULT_MAX_TOTAL_ITEMS = 120
 # 至少保留 fresh_quota 条，避免新的低分条目被窗口里的高分旧条目长期挤出。
 DEFAULT_FRESH_QUOTA = 24
 DEFAULT_FRESH_HOURS = 48
-
-# 信源组别 → 告警严重级别
-SOURCE_ALERT_SEVERITY = {
-    "政府与CERT": "high",
-    "安全厂商": "medium",
-    "安全媒体": "medium",
-    "国内信源": "medium",
-    "AI厂商": "low",
-    "开发者社区": "low",
-}
 
 
 DEFAULT_CATEGORIES = [
@@ -754,114 +742,6 @@ def save_item_data(items: list[dict], edition: str,
 PARSED_ITEMS_PATH_FALLBACK = DATA_DIR / "parsed_items.json"
 
 
-def _count_items_by_source() -> dict:
-    """统计每个信源最终留下的条目数（优先用最终产物）"""
-    for path in (CLASSIFIED_ITEMS_PATH, PARSED_ITEMS_PATH_FALLBACK):
-        if path.exists():
-            try:
-                with open(path, encoding="utf-8") as f:
-                    data = json.load(f)
-                counts: dict[str, int] = {}
-                for i in data:
-                    name = i.get("source_name", "")
-                    counts[name] = counts.get(name, 0) + 1
-                return counts
-            except Exception:
-                continue
-    return {}
-
-
-def generate_source_alerts() -> list[dict]:
-    """检查哪些启用的信源本周未获取到数据，返回告警列表。"""
-    alerts = []
-    try:
-        with open(SOURCES_PATH, encoding="utf-8") as f:
-            cfg = yaml.safe_load(f) or {}
-    except Exception as e:
-        print(f"[REPORT] 信源配置读取失败，跳过信源告警: {e}")
-        return alerts
-
-    sources = cfg.get("sources", [])
-    if not isinstance(sources, list):
-        return alerts
-
-    fetch_status = {}
-    if FETCH_STATUS_PATH.exists():
-        try:
-            with open(FETCH_STATUS_PATH, encoding="utf-8") as f:
-                fetch_status = json.load(f)
-        except Exception:
-            pass
-
-    source_health = {}
-    if SOURCE_HEALTH_PATH.exists():
-        try:
-            with open(SOURCE_HEALTH_PATH, encoding="utf-8") as f:
-                source_health = json.load(f)
-        except Exception:
-            pass
-
-    source_item_counts = _count_items_by_source()
-
-    for src in sources:
-        if not isinstance(src, dict) or not src.get("enabled", True):
-            continue
-        name = src.get("name")
-        if not name:
-            continue
-        group = src.get("group", "其他")
-        status = fetch_status.get(name, {})
-        fetch_ok = status.get("status") == "success"
-        item_count = source_item_counts.get(name, 0)
-        health = source_health.get(name, {})
-        cons_fails = health.get("consecutive_failures", 0)
-
-        if status.get("status") == "auto_disabled":
-            alerts.append({
-                "source_name": name,
-                "group": group,
-                "severity": "high",
-                "reason": f"连续失败已进入退避重试（当前间隔 {cons_fails} 轮）",
-                "fetch_error": status.get("error"),
-            })
-        elif cons_fails >= 3 and not fetch_ok and item_count == 0:
-            alerts.append({
-                "source_name": name,
-                "group": group,
-                "severity": "high" if cons_fails >= 5 else "medium",
-                "reason": f"连续{cons_fails}次抓取失败",
-                "fetch_error": status.get("error"),
-            })
-        elif not fetch_ok and item_count == 0:
-            alerts.append({
-                "source_name": name,
-                "group": group,
-                "severity": SOURCE_ALERT_SEVERITY.get(group, "low"),
-                "reason": "抓取失败",
-                "fetch_error": status.get("error"),
-            })
-        elif fetch_ok and item_count == 0:
-            alerts.append({
-                "source_name": name,
-                "group": group,
-                "severity": SOURCE_ALERT_SEVERITY.get(group, "low"),
-                "reason": "无匹配条目",
-                "fetch_error": None,
-            })
-        elif name not in fetch_status and item_count == 0:
-            alerts.append({
-                "source_name": name,
-                "group": group,
-                "severity": SOURCE_ALERT_SEVERITY.get(group, "low"),
-                "reason": "未抓取",
-                "fetch_error": None,
-            })
-
-    severity_order = {"high": 0, "medium": 1, "low": 2}
-    alerts.sort(key=lambda a: (severity_order.get(a["severity"], 9), a["source_name"]))
-    return alerts
-
-
 def _load_report_items() -> tuple[list[dict], str]:
     """按优先级装载报告数据，返回 (条目, 来源文件)"""
     for path in (TRANSLATED_ITEMS_PATH, ENHANCED_ITEMS_PATH, CLASSIFIED_ITEMS_PATH):
@@ -976,8 +856,6 @@ def generate_report():
     total_count = len(accepted_items)
     review_count = len(json_review)
 
-    source_alerts = generate_source_alerts()
-
     # 翻译状态（用于模板展示提示横幅）
     translation_warning = ""
     translation_status_path = DATA_DIR / "translation_status.json"
@@ -1018,7 +896,6 @@ def generate_report():
         review_count=review_count,
         groups=groups,
         json_items=json_items,
-        source_alerts=source_alerts,
         translation_warning=translation_warning,
         cat_names=cat_names,
         cat_counts=cat_counts,
