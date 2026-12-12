@@ -1,11 +1,11 @@
 ﻿#!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""后台配置一致性回归（2026-12-12 第二轮）。
+"""配置一致性与管道锁回归。
 
-锁定三件容易被“顺手优化”改回去的事：
-1. 评分配置滑块打开时必须同步文件里的真实阈值，且拖动滑块不能直接改内存配置；
-2. 关键词管理保存时必须保留 type/note 等未展示字段，后端拒绝非法 type；
-3. 管道入口必须持跨进程运行锁，锁冲突时不覆盖正在运行那一轮的状态文件。
+后台已不再提供评分/关键词可视化编辑（直接改 config/scoring_keywords.json
+并跑评分回归），这里保留两件仍必须锁住的事：
+1. 评分配置校验器接受 type/note、拒绝非法 type 与 categories；
+2. 管道入口必须持跨进程运行锁，锁冲突时不覆盖正在运行那一轮的状态文件。
 """
 
 from __future__ import annotations
@@ -38,22 +38,7 @@ def _minimal_scoring_config(keyword=None):
 
 class ConfigConsistencyTest(unittest.TestCase):
     def setUp(self):
-        self.html = (ROOT / "server/config.html").read_text(encoding="utf-8")
         self.orchestrator = (ROOT / "pipeline/orchestrator.py").read_text(encoding="utf-8")
-
-    def test_threshold_slider_syncs_from_config(self):
-        self.assertIn("function syncScoringControls", self.html)
-        self.assertGreaterEqual(self.html.count("syncScoringControls(r.config)"), 2)
-        # 拖滑块只更新提示，不得直接写 _scoringConfig.thresholds
-        start = self.html.index("function updateThresholdHint")
-        end = self.html.index("function syncScoringControls")
-        self.assertNotIn("_scoringConfig.thresholds", self.html[start:end])
-
-    def test_keyword_editor_keeps_type_and_note(self):
-        self.assertIn('class="kw-type-select"', self.html)
-        self.assertIn("Object.assign({}, oldObj)", self.html)
-        self.assertIn("obj.type = newType", self.html)
-        self.assertIn("note: kw.note || ''", self.html)
 
     def test_keyword_validation_accepts_type_note(self):
         cfg = _minimal_scoring_config(

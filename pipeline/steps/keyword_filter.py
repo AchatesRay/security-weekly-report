@@ -26,65 +26,6 @@ PARSED_ITEMS_PATH = DATA_DIR / "parsed_items.json"
 DEDUPED_ITEMS_PATH = DATA_DIR / "deduped_items.json"
 CLASSIFIED_ITEMS_PATH = DATA_DIR / "classified_items.json"
 
-# 默认网络安全关键字列表（兼容旧版 API）
-DEFAULT_KEYWORDS = sorted([
-    "security", "cybersecurity", "vulnerability", "cve", "漏洞",
-    "attack", "exploit", "malware", "ransomware", "攻击", "恶意软件",
-    "勒索", "木马", "后门", "数据泄露", "钓鱼", "黑客",
-    "入侵", "渗透", "防火墙", "加密", "补丁",
-])
-
-
-def load_keywords() -> list[str]:
-    """从 scoring_keywords.json 读取强特征词文本列表（兼容旧版 API）"""
-    try:
-        with open(SCORING_CONFIG_PATH, encoding="utf-8") as f:
-            data = json.load(f)
-        raw = data.get("strong", {}).get("keywords", [])
-        # 兼容新旧格式：新格式是 [{text: ...}, ...]，旧格式是 [str, ...]
-        return [kw["text"] if isinstance(kw, dict) else kw for kw in raw]
-    except Exception:
-        return []
-
-
-def save_keywords(keywords: list[str]) -> bool:
-    """保存关键字文本列表到 scoring_keywords.json 的 strong 字段（兼容旧版 API）
-
-    写入前校验结构完整性；使用原子替换，避免中断留下截断的 JSON。
-    """
-    import json as _json
-    try:
-        with open(SCORING_CONFIG_PATH, encoding="utf-8") as f:
-            data = json.load(f)
-        # 保留现有元数据（categories/content_types），只更新 text
-        existing = {kw["text"].lower(): kw
-                    for kw in data["strong"]["keywords"] if isinstance(kw, dict)}
-        new_kws = []
-        for kw in keywords:
-            t = (kw or "").strip()
-            if not t:
-                continue
-            if t.lower() in existing:
-                new_kws.append(existing[t.lower()])
-            else:
-                new_kws.append({"text": t})
-        # 按 text 排序
-        new_kws.sort(key=lambda x: x["text"])
-        if not new_kws:
-            print("[KEYWORD] 拒绝写入空的关键词列表")
-            return False
-        data["strong"]["keywords"] = new_kws
-        from ..utils import atomic_write_text
-        atomic_write_text(
-            SCORING_CONFIG_PATH,
-            _json.dumps(data, ensure_ascii=False, indent=2),
-        )
-        return True
-    except Exception as e:
-        print(f"[KEYWORD] 保存关键字失败: {e}")
-        return False
-
-
 def init_default_keywords() -> bool:
     """确认评分配置存在且可用。
 

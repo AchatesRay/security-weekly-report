@@ -10,7 +10,7 @@
 - **AI 摘要生成** — 抽取式摘要（先洗掉网页噪声，再摘取最值得看的**一整段连续内容**，按句边界收尾），无需外部 API；长度可按分类分档，并标注「自动提炼 / 原文节选」
 - **自动翻译** — 非中文的**标题与摘要**自动翻译为中文（腾讯云 TMT / 百度翻译，按 `settings.json` 的 `translate.provider` 选择；**正文保持原文**）
 - **双栏阅读工作台** — 桌面左索引右常驻正文；移动端单栏列表 + 全屏阅读层，底部固定「收藏 / 标记 / 返回」，系统返回键可关闭详情；正文末尾唯一的「阅读原文」入口在新标签页打开原站全文，原页阅读位置不受影响；桌面/移动共用同一份响应式 HTML；列表行显示发布日期（`M.D`），当日新增条目带 `new` 标记
-- **管理后台** — Web 界面管理信源、评分关键词、摘要/翻译等运行参数、管道启停；信源表每行显示今日抓取状态，并在下方给出「上次成功时间 · 近 14 天产出」，可直接切换日更/周更；顶部统计另列「窗口中零产出」个数。翻译页同时显示当前配置与上次运行实际使用的渠道。主题分类不在后台编辑，定义与顺序以 `config/categories.json` 文件内顺序为准
+- **管理后台** — Web 界面管理信源、摘要/翻译等运行参数、管道启停；信源表每行显示今日抓取状态，并在下方给出「上次成功时间 · 近 14 天产出」，可直接切换日更/周更；顶部统计另列「窗口中零产出」个数。翻译页同时显示当前配置与上次运行实际使用的渠道。主题分类不在后台编辑，定义与顺序以 `config/categories.json` 文件内顺序为准
 - **文章收藏** — 详情页一键收藏，自动生成标签（分类 / CVE / 领域词 / 关键词），收藏内容以完整快照独立存放，可在「我的收藏」页搜索、筛选、改标签、写备注、删除与导出
 - **预压缩** — 报告 HTML 与 manifest 自动 gzip 预压缩；单篇 JSON 交给传输层压缩
 - **日更 + 14 天滚动窗口** — 新条目按天累加，`first_seen` 落在窗口内的条目持续展示；`python app.py retention` 清理超期数据（不备份，`data/favorites/` 不受影响）
@@ -96,11 +96,14 @@ SecurityInfo/
 │   │   ├── llm_processor.py      # [步骤7] 摘要（清洗噪声 + 最优连续窗口抽取）
 │   │   ├── translator.py         # [步骤8] 非中文标题与摘要→中文（腾讯云 TMT / 百度翻译）
 │   │   ├── report_generator.py   # [步骤9] Jinja2 单份响应式 HTML 报告生成（窗口级排版）
-│   │   ├── rolling_store.py      # 滚动条目库（跨天累加，data/state/rolling_items.json）
 │   │   └── retention.py          # 保留期清理（默认 14 天，不备份）
 │   ├── utils/                    # 工具函数
-│   │   ├── __init__.py           # atomic_write, precompress, load_secrets
-│   │   └── scraper.py            # HTTP 静态页面爬虫（被 fetcher/parser 调用）
+│   │   ├── __init__.py           # 绝对路径、原子写、时间归一、SSRF 防护、密钥加载
+│   │   ├── fingerprint.py        # SimHash 正文指纹
+│   │   ├── html_sanitize.py      # 正文 HTML 白名单净化
+│   │   ├── rolling_store.py      # 滚动条目库（跨天累加）
+│   │   ├── scraper.py            # HTTP 静态页面爬虫
+│   │   └── textnorm.py           # item_id 与文本规范化
 │
 ├── server/                       # 后台与公网 API
 │   ├── config_server.py          # 本机管理后台（配置/管道/报告，默认 8090）
@@ -115,7 +118,6 @@ SecurityInfo/
 │   ├── sources_retired.yaml      # 历史停用源归档（44 个，仅作记录、不抓取）
 │   ├── categories.json           # 主题分类唯一正本（名称/前缀/短名/颜色/是否上报告页）
 │   ├── scoring_keywords.json     # 评分关键词（强/中/弱三级 + 分类 + 内容类型）
-│   ├── keywords.json             # 历史遗留，当前代码未读取（保留备查）
 │   ├── settings.json             # 管理后台全局设置
 │   ├── favorite_tags.json        # 收藏自动标签规则（分类短名 / 领域词表 / 泛词黑名单）
 │   └── secrets.json              # API 密钥（gitignored，建议改用 .env）
@@ -299,7 +301,7 @@ python scripts/scoring_golden_test.py --update   # 仅在人工确认后重写�
 断言的是**决策**与**相对顺序**，不要求精确分数。快照里的 `raw_score` 允许
 ±12 漂移，超过会提示人工检查。
 
-评分关键词配置位于 `config/scoring_keywords.json`。
+评分关键词配置位于 `config/scoring_keywords.json`；后台不再提供可视化编辑，改完必须跑评分 golden 与分类回归。
 
 #### 分类与报告产物回归（阶段 0 安全网）
 
@@ -803,7 +805,7 @@ wechat2rss，并给该源单独设 `timeout`（例如 120~180 秒）。
 
 ### 修改评分关键词
 
-编辑 `config/scoring_keywords.json`，或通过管理后台 Web 界面操作。
+编辑 `config/scoring_keywords.json` 后跑 `scripts/scoring_golden_test.py` 与 `scripts/classification_regression.py`；后台不再提供关键词/阈值可视化编辑，避免页面滑块与文件真实值不一致。
 
 ### 调试管道
 

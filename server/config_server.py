@@ -53,7 +53,6 @@ _REPORT_DIR = None
 _SETTINGS_PATH = None
 _SOURCES_PATH = None
 _CATEGORIES_PATH = None
-_SCORING_KEYWORDS_PATH = None
 _PIPELINE_LOG_PATH = None
 
 _pipeline_proc: "subprocess.Popen | None" = None
@@ -73,7 +72,7 @@ _STATIC_ALLOW_PREFIXES = ("reports/",)
 def _init_paths(project_dir: str | None = None):
     global _PROJECT_DIR, _CONFIG_DIR, _DATA_DIR, _STATE_DIR, _REPORT_DIR
     global _SETTINGS_PATH, _SOURCES_PATH, _CATEGORIES_PATH
-    global _PIPELINE_LOG_PATH, _SCORING_KEYWORDS_PATH, _FAVORITES
+    global _PIPELINE_LOG_PATH, _FAVORITES
     global _ANNOTATIONS
 
     _PROJECT_DIR = Path(project_dir).resolve() if project_dir else SERVER_DIR.parent
@@ -87,7 +86,6 @@ def _init_paths(project_dir: str | None = None):
     _SETTINGS_PATH = _CONFIG_DIR / "settings.json"
     _SOURCES_PATH = _CONFIG_DIR / "source_config.yaml"
     _CATEGORIES_PATH = _CONFIG_DIR / "categories.json"
-    _SCORING_KEYWORDS_PATH = _CONFIG_DIR / "scoring_keywords.json"
     _PIPELINE_LOG_PATH = _DATA_DIR / "pipeline_run.log"
 
     # 收藏模块：独立目录 + 规则文件；图片上限沿用 settings.images.max_bytes
@@ -909,12 +907,6 @@ class ConfigHandler(http.server.SimpleHTTPRequestHandler):
             return self._get_source_status()
         elif path == "/api/config/translation_status":
             return self._get_translation_status()
-        elif path == "/api/config/security_keywords":
-            return self._get_security_keywords()
-        elif path == "/api/config/scoring_keywords":
-            return self._get_scoring_keywords()
-        elif path == "/api/config/scoring_keywords/save":
-            return self._put_scoring_keywords()
 
         # ── 选文标注 API（只读列表 + 导出；写接口在 POST）──
         if path == "/api/annotations":
@@ -955,10 +947,6 @@ class ConfigHandler(http.server.SimpleHTTPRequestHandler):
             return self._put_settings()
         elif path == "/api/config/category_order":
             return self._put_category_order()
-        elif path == "/api/config/security_keywords":
-            return self._put_security_keywords()
-        elif path == "/api/config/scoring_keywords":
-            return self._put_scoring_keywords()
 
         favorite_id = _favorite_id_from_path(path)
         if favorite_id:
@@ -1105,45 +1093,6 @@ class ConfigHandler(http.server.SimpleHTTPRequestHandler):
             pass
         send_json(self, {"ok": bool(status), "status": status or None,
                          "mtime": mtime})
-
-    def _get_security_keywords(self):
-        """读取关键字列表"""
-        from pipeline.steps.keyword_filter import load_keywords, init_default_keywords
-        init_default_keywords()
-        keywords = load_keywords()
-        send_json(self, {"ok": True, "keywords": keywords})
-
-    def _put_security_keywords(self):
-        """替换关键字列表"""
-        data = json.loads(read_body(self))
-        from pipeline.steps.keyword_filter import save_keywords, DEFAULT_KEYWORDS, load_keywords
-        kws = data.get("keywords", [])
-        if not isinstance(kws, list):
-            raise ConfigValidationError("keywords 必须是数组")
-        if not kws:
-            # 空列表 = 恢复默认
-            ok = save_keywords(DEFAULT_KEYWORDS)
-        else:
-            ok = save_keywords(kws)
-        if not ok:
-            raise ConfigValidationError("保存失败：评分关键词配置结构不完整，已放弃写入")
-        send_json(self, {"ok": ok, "keywords": load_keywords()})
-
-    def _get_scoring_keywords(self):
-        """读取评分关键词完整配置"""
-        cfg = read_json(_SCORING_KEYWORDS_PATH)
-        if not cfg:
-            send_json(self, {"ok": False, "error": "评分配置文件不存在"})
-            return
-        send_json(self, {"ok": True, "config": cfg})
-
-    def _put_scoring_keywords(self):
-        """保存评分关键词完整配置（写入前校验结构，避免改坏收录质量）"""
-        data = json.loads(read_body(self))
-        cfg = data.get("config", {})
-        validate_scoring_config(cfg)
-        ok = write_json(_SCORING_KEYWORDS_PATH, cfg)
-        send_json(self, {"ok": ok})
 
     def _pipeline_status(self):
         global _pipeline_proc
