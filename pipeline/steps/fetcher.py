@@ -300,8 +300,13 @@ def _should_backoff(health: dict, name: str, round_no: int) -> tuple[bool, str]:
     return False, ""
 
 
-def _update_health(health: dict, name: str, success: bool, round_no: int) -> None:
-    """更新单个信源的健康状态"""
+def _update_health(health: dict, name: str, success: bool, round_no: int,
+                   error: str | None = None) -> None:
+    """更新单个信源的健康状态。
+
+    error 用于记录可排障的错误原文（2026-12-12 前误记为时间戳，后台与告警
+    里只能看到一个 ISO 时间，等于没有信息）。
+    """
     now = datetime.now().isoformat()
     if name not in health:
         health[name] = {
@@ -325,7 +330,8 @@ def _update_health(health: dict, name: str, success: bool, round_no: int) -> Non
         fails = h.get("consecutive_failures", 0) + 1
         h["consecutive_failures"] = fails
         h["total_errors"] = h.get("total_errors", 0) + 1
-        h["last_error"] = now
+        h["last_error"] = str(error or "").strip()[:300]
+        h["last_error_at"] = now
         if fails >= MAX_CONSECUTIVE_FAILURES:
             h["skip_until_round"] = round_no + _backoff_rounds(fails)
 
@@ -861,7 +867,7 @@ async def fetch_all() -> list[dict]:
         if not name or (isinstance(r.get("error"), str)
                         and r["error"].startswith("backoff")):
             continue
-        _update_health(health, name, r["error"] is None, round_no)
+        _update_health(health, name, r["error"] is None, round_no, r.get("error"))
         h = health.setdefault(name, {})
         if r.get("etag"):
             h["etag"] = r["etag"]
