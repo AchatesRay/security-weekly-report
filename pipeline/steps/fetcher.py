@@ -308,6 +308,16 @@ def _has_feed_cache(name: str) -> bool:
     return False
 
 
+def _should_write_feed_cache(name: str, result: dict) -> bool:
+    """API 结果不会在抓取时自行落盘，必须由收尾统一刷新最新响应。
+
+    RSS/抓取分支由 _success_result 在拿到响应时立即写入；API 分支只把
+    响应交给本轮，若沿用到“缓存已存在就不再写”，API 源会永远停在首次
+    缓存的内容（2026-12-13 实测：安全内参等 8 个源冻结在 12-11）。
+    """
+    return result.get("type") == "api" or not _has_feed_cache(name)
+
+
 def _write_feed_cache(name: str, text: str) -> None:
     if not text:
         return
@@ -630,7 +640,7 @@ async def fetch_all() -> list[dict]:
         text = result.get("xml_text") or ""
         if not name or not text:
             continue
-        if not _has_feed_cache(name):
+        if _should_write_feed_cache(name, result):
             _write_feed_cache(name, text)
         if _has_feed_cache(name):
             result["xml_text"] = ""

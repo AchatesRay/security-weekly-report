@@ -44,6 +44,29 @@ class FeedCacheTest(unittest.TestCase):
         fetcher._legacy_feed_cache_path("旧源").write_text(text, encoding="utf-8")
         self.assertEqual(fetcher._read_feed_cache("旧源"), text)
 
+    def test_api_result_refreshes_existing_cache(self):
+        fetcher.FEED_CACHE_GZIP = True
+        fetcher._write_feed_cache("API 源", '{"old": 1}')
+        self.assertTrue(fetcher._has_feed_cache("API 源"))
+
+        result = {"type": "api", "xml_text": '{"new": 2}'}
+        self.assertTrue(fetcher._should_write_feed_cache("API 源", result))
+        if fetcher._should_write_feed_cache("API 源", result):
+            fetcher._write_feed_cache("API 源", result["xml_text"])
+        self.assertEqual(fetcher._read_feed_cache("API 源"), '{"new": 2}')
+
+    def test_rss_result_keeps_existing_cache(self):
+        fetcher.FEED_CACHE_GZIP = True
+        fetcher._write_feed_cache("RSS 源", "<rss>old</rss>")
+        result = {"type": "rss", "xml_text": "<rss>new</rss>"}
+        self.assertFalse(fetcher._should_write_feed_cache("RSS 源", result))
+        self.assertEqual(fetcher._read_feed_cache("RSS 源"), "<rss>old</rss>")
+
+    def test_missing_cache_is_written_for_any_type(self):
+        fetcher.FEED_CACHE_GZIP = True
+        self.assertTrue(fetcher._should_write_feed_cache(
+            "未缓存源", {"type": "rss", "xml_text": "<rss>first</rss>"}))
+
     def test_migrates_all_plain_caches(self):
         fetcher.FEED_CACHE_GZIP = True
         plain = fetcher._legacy_feed_cache_path("待迁移")
