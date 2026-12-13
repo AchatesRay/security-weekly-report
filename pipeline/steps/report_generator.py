@@ -1,19 +1,4 @@
-﻿"""报告生成 — Jinja2 渲染单份响应式 HTML 日报（桌面/移动共用）
-
-数据流：translated_items.json（优先）> enhanced_items.json > classified_items.json
-
-2026-09-29 修复：
-  1. **数据文件与报告不一致**：原先先写 data_*.json，再渲染 HTML。若渲染
-     抛异常，报告 HTML 保持旧版而 data_*.json 已是新版，前端按需加载详情时
-     会拿到与列表不匹配的数据。现在渲染成功后才落盘数据文件。
-  2. **分类兜底**：group_by_category 依赖 CATEGORY_ORDER 必须包含“未分类”，
-     若管理员把 settings.json 的 category_order 改掉（例如删掉“未分类”），
-     分类落入“未分类”时会 KeyError 并让整个报告生成失败。现在强制补全。
-  3. **缺失输入静默降级**：三个数据源都不存在时原先直接 FileNotFoundError
-     被上层吞掉，只打印一行错误并保留旧报告。现在抛出明确的错误信息，
-     由编排器统一报告失败。
-  4. 相对路径全部改为项目绝对路径。
-"""
+"""报告生成：Jinja2 渲染单份响应式 HTML 日报（桌面/移动共用）。"""
 
 import hashlib
 import json
@@ -29,7 +14,6 @@ from jinja2 import Environment, FileSystemLoader
 from markupsafe import Markup
 
 from .image_localizer import localize_items, prune_assets
-
 from ..utils import (CATEGORIES_PATH, DATA_DIR, REPORTS_DIR, SETTINGS_PATH,
                      SOURCES_PATH, TEMPLATES_DIR, atomic_write,
                      atomic_write_text, precompress)
@@ -41,28 +25,13 @@ CLASSIFIED_ITEMS_PATH = DATA_DIR / "classified_items.json"
 TRANSLATED_ITEMS_PATH = DATA_DIR / "translated_items.json"
 ENHANCED_ITEMS_PATH = DATA_DIR / "enhanced_items.json"
 LATEST_REPORT = REPORTS_DIR / "Security_Reports.html"
-
+PARSED_ITEMS_PATH_FALLBACK = DATA_DIR / "parsed_items.json"
 UNCLASSIFIED = "未分类"
-
-
-def _json_for_script(obj) -> Markup:
-    """紧凑 JSON 注入 <script>：避免 tojson 的空格撑大单页，并转义 </script>。"""
-    text = json.dumps(obj, ensure_ascii=False, separators=(",", ":"))
-    text = (text.replace("</", "<\\/")
-                .replace("\u2028", "\\u2028")
-                .replace("\u2029", "\\u2029"))
-    return Markup(text)
-
-# 日更滚动窗口默认值（settings.json 的 report.rolling 可覆盖）
 DEFAULT_WINDOW_DAYS = 14
 DEFAULT_WINDOW_MAX_PER_SOURCE = 8
 DEFAULT_MAX_TOTAL_ITEMS = 120
-# 新鲜度保底（2026-11-16 新增）：最近 fresh_hours 小时内发布/入库的条目
-# 至少保留 fresh_quota 条，避免新的低分条目被窗口里的高分旧条目长期挤出。
 DEFAULT_FRESH_QUOTA = 24
 DEFAULT_FRESH_HOURS = 48
-
-
 DEFAULT_CATEGORIES = [
     {"name": "① AI/LLM 安全", "prefix": "①", "short": "AI 安全", "color": "#0a84ff", "report_visible": True},
     {"name": "② 威胁情报与攻防对抗", "prefix": "②", "short": "威胁情报", "color": "#ff453a", "report_visible": True},
@@ -75,8 +44,14 @@ DEFAULT_CATEGORIES = [
 ]
 
 
+def _json_for_script(obj) -> Markup:
+    text = json.dumps(obj, ensure_ascii=False, separators=(",", ":"))
+    text = (text.replace("</", "<\\/").replace("\u2028", "\\u2028")
+            .replace("\u2029", "\\u2029"))
+    return Markup(text)
+
+
 def _load_categories() -> list[dict]:
-    """分类唯一正本：config/categories.json；坏文件回退默认值。"""
     try:
         with open(CATEGORIES_PATH, encoding="utf-8") as f:
             data = json.load(f)
@@ -92,44 +67,34 @@ def _load_categories() -> list[dict]:
 
 CATEGORY_DEFS = _load_categories()
 HIDDEN_REPORT_CATEGORIES = {
-    c["name"] for c in CATEGORY_DEFS if not c.get("report_visible", True)
-}
+    c["name"] for c in CATEGORY_DEFS if not c.get("report_visible", True)}
 
 
 def _category_order() -> list[str]:
-    """返回报告页分类顺序（隐藏分类不展示，未分类始终兜底）。"""
     order = [c["name"] for c in CATEGORY_DEFS
-             if c.get("report_visible", True) and c["name"] not in HIDDEN_REPORT_CATEGORIES]
+             if c.get("report_visible", True)
+             and c["name"] not in HIDDEN_REPORT_CATEGORIES]
     if UNCLASSIFIED not in order:
         order.append(UNCLASSIFIED)
     return order
 
 
 def get_edition(dt: datetime | None = None) -> str:
-    """返回日报版本号（本地日期），如 2026-11-11。
-
-    日更模式下 data_<edition>.json / 归档页 / 台账都用同一个字符串，
-    调换口径时只改这一处。``dt`` 缺省取当前本地时间，便于调用方
-    （如 orchestrator 写台账）无需自己传时间。
-    """
     return (dt or datetime.now()).strftime("%Y-%m-%d")
 
 
 def _load_reader_profile() -> dict:
     try:
         with open(SETTINGS_PATH, encoding="utf-8") as f:
-            cfg = json.load(f)
-        return cfg.get("reader_profile", {}) or {}
+            return json.load(f).get("reader_profile", {}) or {}
     except Exception:
         return {}
 
 
 def _load_report_config() -> dict:
-    """读取 settings.json 的 report 段（滚动窗口开关/天数/单源上限）。"""
     try:
         with open(SETTINGS_PATH, encoding="utf-8") as f:
-            cfg = json.load(f)
-        return cfg.get("report", {}) or {}
+            return json.load(f).get("report", {}) or {}
     except Exception:
         return {}
 
@@ -137,14 +102,12 @@ def _load_report_config() -> dict:
 def _load_quality() -> dict:
     try:
         with open(SETTINGS_PATH, encoding="utf-8") as f:
-            cfg = json.load(f)
-        return cfg.get("quality", {}) or {}
+            return json.load(f).get("quality", {}) or {}
     except Exception:
         return {}
 
 
 def _rank_key(it: dict) -> float:
-    """报告排序：优先相关性，其次深度，最后关键词原始强度。"""
     for key in ("raw_score", "relevance_score", "confidence_score"):
         v = it.get(key)
         if v is None:
@@ -157,7 +120,6 @@ def _rank_key(it: dict) -> float:
 
 
 def _parse_day(value) -> datetime | None:
-    """只取日期部分解析；格式不认识时返回 None（不抛异常）。"""
     try:
         return datetime.strptime(str(value or "")[:10], "%Y-%m-%d")
     except ValueError:
@@ -165,19 +127,12 @@ def _parse_day(value) -> datetime | None:
 
 
 def _is_fresh(item: dict, cutoff: datetime) -> bool:
-    """条目是否落在新鲜窗口内：优先发布日期，缺失时退回首次入库日期。
-
-    与前端展示口径一致（build_json_items 的 date 字段同源）。
-    """
     day = (_parse_day(item.get("published_date"))
            or _parse_day(item.get("first_seen")))
-    # 日期精度只到“天”：按日期比，避免“今天 08:00 入库、日期 11-14 00:00”
-    # 这类条目被时间戳边界错误排除。
     return day is not None and day.date() >= cutoff.date()
 
 
 def _cfg_int(value, default: int) -> int:
-    """把配置值转成 int；非法值回退默认值。"""
     try:
         return int(value)
     except (TypeError, ValueError):
@@ -185,7 +140,6 @@ def _cfg_int(value, default: int) -> int:
 
 
 def _fresh_options() -> dict:
-    """从 settings.json 的 report.rolling 读取新鲜度保底参数。"""
     rolling = (_load_report_config().get("rolling", {}) or {})
     try:
         quota = max(0, int(rolling.get("fresh_quota", DEFAULT_FRESH_QUOTA)))
@@ -195,9 +149,8 @@ def _fresh_options() -> dict:
         hours = max(1, int(rolling.get("fresh_hours", DEFAULT_FRESH_HOURS)))
     except (TypeError, ValueError):
         hours = DEFAULT_FRESH_HOURS
-    first = rolling.get("fresh_first", True)
     return {"fresh_quota": quota, "fresh_hours": hours,
-            "fresh_first": bool(first)}
+            "fresh_first": bool(rolling.get("fresh_first", True))}
 
 
 def _pick_with_quotas(items: list[dict], max_total: int = 120,
@@ -207,20 +160,6 @@ def _pick_with_quotas(items: list[dict], max_total: int = 120,
                       fresh_hours: int = DEFAULT_FRESH_HOURS,
                       fresh_first: bool = True,
                       now: datetime | None = None) -> list[dict]:
-    """相关性降序 + 单源/系列配额 + 新鲜度保底 → 最终上屏列表。
-
-    三个配额都支持「0 = 不限」：``max_total`` / ``max_per_source`` /
-    ``max_series_per_source`` 任一为 0 时不施加该层限制（2026-12-12 按
-    「只要评分符合要求都可以上屏」放开上屏数量）。
-
-    新鲜度保底（2026-11-16）：滚动窗口按分数排 120 条时，新条目（分数通常
-    80~110）几乎永远挤不过窗口里累积的高分旧条目，实测量产环境中连续多天
-    版面不变。这里先从最近 ``fresh_hours`` 小时的条目里按分数取 ``fresh_quota``
-    条（同样受单源/系列配额约束），再按分数补齐其余名额。
-
-    ``fresh_first=True`` 时最终顺序是「新鲜条目在前（按分数）+ 其余按分数」，
-    让读者打开页面就能看到最近两天的内容；置 False 则整表按分数排。
-    """
     ranked = sorted(items, key=_rank_key, reverse=True)
     counts: Counter = Counter()
     series_counts: Counter = Counter()
@@ -237,19 +176,16 @@ def _pick_with_quotas(items: list[dict], max_total: int = 120,
             series_counts[src] += 1
         return True
 
-    fresh: list[dict] = []
+    fresh = []
     if fresh_quota > 0:
         cutoff = (now or datetime.now()) - timedelta(hours=max(1, int(fresh_hours)))
         for item in ranked:
             if len(fresh) >= fresh_quota:
                 break
-            if not _is_fresh(item, cutoff):
-                continue
-            if take(item):
+            if _is_fresh(item, cutoff) and take(item):
                 fresh.append(item)
-
     chosen = {id(x) for x in fresh}
-    rest: list[dict] = []
+    rest = []
     max_total = int(max_total)
     for item in ranked:
         if max_total > 0 and len(fresh) + len(rest) >= max_total:
@@ -258,38 +194,24 @@ def _pick_with_quotas(items: list[dict], max_total: int = 120,
             continue
         if take(item):
             rest.append(item)
-
-    ordered = fresh + rest if fresh_first else sorted(
-        fresh + rest, key=_rank_key, reverse=True)
+    ordered = (fresh + rest if fresh_first
+               else sorted(fresh + rest, key=_rank_key, reverse=True))
     if max_total <= 0:
         return ordered
     return ordered[:max(1, max_total)]
 
 
 def select_display_items(items: list[dict]) -> tuple[list[dict], list[dict]]:
-    """按报告展示规则挑条目，返回 (收录条目, 待复核条目)。
-
-    规则在此唯一定义（单源/系列配额 → 相关性排序 → 总量上限），报告与
-    翻译步骤共用：只有真正会上报告的条目才值得送去翻译，未上屏的条目
-    不消耗翻译额度（2026-11-10 新增，节省约一半翻译字符）。
-    """
     profile = _load_reader_profile()
-    quality = _load_quality()
-    quotas = quality.get("quotas", {}) or {}
-    # 0 = 不限（2026-12-12 放开上屏数量）：不能写成 `or 默认值`，否则 0 会被
-    # 当成「未配置」回退到旧上限。
+    quotas = _load_quality().get("quotas", {}) or {}
     max_per_source = _cfg_int(quotas.get("max_per_source"), 3)
-    max_total = _cfg_int(
-        profile.get("max_total_items"), DEFAULT_MAX_TOTAL_ITEMS)
+    max_total = _cfg_int(profile.get("max_total_items"), DEFAULT_MAX_TOTAL_ITEMS)
     rolling = _load_report_config().get("rolling", {}) or {}
     max_series = _cfg_int(rolling.get("max_per_series"), 1)
-
     accepted_all = [i for i in items if i.get("filter_decision") != "review"]
     accepted_items = _pick_with_quotas(
         accepted_all, max_total=max_total, max_per_source=max_per_source,
         max_series_per_source=max_series, **_fresh_options())
-    # 关注源直采条目排在待复核最前面：它们分数常为 0，
-    # 按相关度排序会被几十条普通待复核条目淹没。
     review_items = sorted(
         (i for i in items if i.get("filter_decision") == "review"),
         key=lambda i: (1 if i.get("focus_reason") else 0, _rank_key(i)),
@@ -303,11 +225,6 @@ def layout_window(items: list[dict], max_total: int = 120,
                   fresh_quota: int = 0,
                   fresh_hours: int = DEFAULT_FRESH_HOURS,
                   fresh_first: bool = True) -> list[dict]:
-    """滚动窗口排版：相关性降序 → 单源/系列配额 → 新鲜度保底 → 总量上限。
-
-    配额与保底逻辑直接复用 _pick_with_quotas()，与每日 select_display_items()
-    保持一致；差别只在口径是“整个窗口”而不是“当天”。
-    """
     return _pick_with_quotas(
         items, max_total=max_total, max_per_source=max_per_source,
         max_series_per_source=max_series_per_source,
@@ -316,13 +233,9 @@ def layout_window(items: list[dict], max_total: int = 120,
 
 
 def group_by_category(items: list[dict]) -> dict:
-    """兼容旧接口：按分类对内容分组。"""
-    order = _category_order()
-    groups = {cat: [] for cat in order}
+    groups = {cat: [] for cat in _category_order()}
     for item in items:
         cat = item.get("category", UNCLASSIFIED)
-        # 隐藏分类直接跳过，不能落到「未分类」——否则 ⑦ 的内容会
-        # 换个名字继续占版面，还多出一个“未分类” tab。
         if cat in HIDDEN_REPORT_CATEGORIES:
             continue
         if cat not in groups:
@@ -332,27 +245,17 @@ def group_by_category(items: list[dict]) -> dict:
 
 
 def _source_color(source_name: str) -> int:
-    """为信源名称生成确定性的色相值 (0-360)"""
-    h = int(hashlib.md5(source_name.encode()).hexdigest()[:6], 16) % 360
-    return h
+    return int(hashlib.md5(source_name.encode()).hexdigest()[:6], 16) % 360
 
 
-def _strip_summary_prefix(body: str, summary: str, min_overlap: int = 60) -> str:
-    """正文以摘要开头时剥掉这段重复内容（摘要栏已经显示过一遍）。
-
-    只剥离"从正文开头起、忽略空白后完全一致"的那一段：
-    - 摘要被翻译成中文、正文仍是外文时，二者对不上，自然不会误剥；
-    - 正文与摘要基本同文（剥完所剩无几）时返回空串：既然没有别的内容，
-      就不必在正文栏把同一段话再显示一遍。
-    """
+def _strip_summary_prefix(body: str, summary: str,
+                          min_overlap: int = 60) -> str:
     if not body or not summary:
         return body
     key = re.sub(r"\s+", "", summary).rstrip("….。！？!?")
     if len(key) < min_overlap:
         return body
-
-    i = 0
-    cut = 0
+    i = cut = 0
     for idx, ch in enumerate(body):
         if ch.isspace():
             continue
@@ -365,18 +268,12 @@ def _strip_summary_prefix(body: str, summary: str, min_overlap: int = 60) -> str
             return body
     if i < len(key):
         return body
-
     rest = body[cut:].lstrip()
     return rest if len(rest) >= min_overlap else ""
 
 
 def _strip_html_summary_prefix(html_text: str, summary: str,
-                                min_overlap: int = 60) -> str:
-    """结构化正文以摘要开头时剥掉第一个块（摘要栏已展示过）。
-
-    纯文本链路的 _strip_summary_prefix() 处理不了标签；这里只看第一个
-    块级节点的可见文字，匹配则整块移除，避免同一段话在页面上出现两遍。
-    """
+                               min_overlap: int = 60) -> str:
     if not html_text or not summary:
         return html_text
     key = re.sub(r"\s+", "", summary).rstrip("….。！？!?")
@@ -386,7 +283,6 @@ def _strip_html_summary_prefix(html_text: str, summary: str,
         soup = BeautifulSoup(html_text, "html.parser")
     except Exception:
         return html_text
-
     first = soup.find(["p", "h1", "h2", "h3", "h4", "h5", "h6",
                        "blockquote", "li"])
     if first is None:
@@ -394,7 +290,6 @@ def _strip_html_summary_prefix(html_text: str, summary: str,
     text = re.sub(r"\s+", "", first.get_text())
     if not text:
         return html_text
-
     head = key[:min(len(key), 120)]
     if text.startswith(head[:40]) or head.startswith(text[:40]):
         first.decompose()
@@ -405,11 +300,6 @@ def _strip_html_summary_prefix(html_text: str, summary: str,
 
 
 def _materialize_content_html(items: list[dict]) -> int:
-    """把解析阶段缓存的原始正文 HTML 净化后写回 content_html。
-
-    只对最终展示（收录 + 待复核）的条目执行，避免为全部候选付
-    BeautifulSoup 的解析成本；原始 HTML 在此丢弃，绝不进入报告。
-    """
     done = 0
     for item in items:
         raw = item.pop("content_html_raw", "")
@@ -422,40 +312,28 @@ def _materialize_content_html(items: list[dict]) -> int:
 
 
 def build_json_items(items: list[dict]) -> list[dict]:
-    """预处理条目为前端 JSON 格式"""
     result = []
     for item in items:
         item.pop("content_html_raw", None)
         summary_zh = item.get("summary_zh") or ""
         summary_orig = item.get("summary", "") or ""
-        # 译文可信（显式翻译成功）→ 用译文；否则若译文长度不及原文一半，
-        # 说明摘要曾被全文替换、译文只覆盖了原短摘要，此时回退展示原文
         if summary_zh and (item.get("summary_translated")
                            or len(summary_zh) >= len(summary_orig) * 0.5):
             summary = summary_zh
         else:
             summary = summary_orig
-
         ai_summary = item.get("ai_summary_zh") or item.get("ai_summary") or ""
         full_body = item.get("full_body") or ""
         content_html = item.get("content_html") or ""
-        # 第二档：摘要栏与正文栏不再把同一段话显示两遍
         if ai_summary:
             full_body = _strip_summary_prefix(full_body, ai_summary)
             summary = _strip_summary_prefix(summary, ai_summary)
             content_html = _strip_html_summary_prefix(content_html, ai_summary)
-
         result.append({
-            # 稳定主键：图片目录名、收藏快照与滚动窗口去重都依赖它。
-            # 早期链路已赋值（parser/fulltext_extractor/image_localizer），
-            # 这里只是把它带进报告 JSON；缺失时按规范化 URL 现算。
             "item_id": (item.get("item_id")
                         or item_id(item.get("url", ""))),
             "title": item.get("title_zh") or item.get("title", ""),
-            "summary": summary,
-            # AI 生成的中文摘要（优先使用翻译后的版本）
-            "ai_summary": ai_summary,
-            # 摘要来源：extractive（自动提炼）/ fallback（原文节选）/ empty
+            "summary": summary, "ai_summary": ai_summary,
             "ai_summary_kind": (item.get("ai_summary_kind")
                                 or ("extractive" if ai_summary else "empty")),
             "url": item.get("url", ""),
@@ -473,12 +351,9 @@ def build_json_items(items: list[dict]) -> list[dict]:
             "scoring_matched": item.get("scoring_matched") or {},
             "source_hue": _source_color(item.get("source_name", "")),
             "filter_decision": item.get("filter_decision", ""),
-            # 选文标注快照需要知道条目首次进入滚动窗口的时间
             "first_seen": item.get("first_seen", ""),
-            # 关注源直采命中的原因（栏目/关键词），前端用于展示「关注」标记
             "focus_reason": item.get("focus_reason", ""),
             "confidence_score": item.get("confidence_score", 0),
-            # 不截顶的证据强度，用于前端排序/展示（截顶分大量并列满分）
             "raw_score": item.get("raw_score", item.get("confidence_score", 0)),
             "relevance_score": item.get("relevance_score", 0),
             "depth_score": item.get("depth_score", 0),
@@ -488,12 +363,7 @@ def build_json_items(items: list[dict]) -> list[dict]:
             "selection_reason": item.get("selection_reason", ""),
             "score_breakdown": item.get("score_breakdown") or {},
             "series_hit": bool(item.get("series_hit")),
-            "full_body": full_body,
-            # 结构化正文（白名单净化后的 HTML）；前端优先渲染它，
-            # 为空时回退到按纯文本分段的旧逻辑
-            "content_html": content_html,
-            # 供前端如实标注“未翻译”的内容（只看报告实际展示的标题与摘要；
-            # 正文按设计不翻译，不参与该标记）
+            "full_body": full_body, "content_html": content_html,
             "untranslated": bool(item.get("title_translated") is False
                                  or item.get("ai_summary_translated") is False),
         })
@@ -515,7 +385,6 @@ BRIEF_CAT_BY_PREFIX = {c[0]: c for c in BRIEF_CATEGORIES}
 
 
 def _brief_preview(text: str, limit: int = 80) -> str:
-    """列表预览只保留前 80 字，尽量在句末断开；完整摘要走单篇 JSON。"""
     text = (text or "").strip()
     if len(text) <= limit:
         return text
@@ -529,15 +398,6 @@ def _brief_preview(text: str, limit: int = 80) -> str:
 
 def build_brief_items(items: list[dict], cat_index: dict[str, int],
                       edition: str = "") -> list[dict]:
-    """把报告 JSON 映射成模板首屏所需的最小字段集。
-
-    `edition` 是报告日（`%Y-%m-%d`），仅用于派生展示字段 `is_new`
-    （`first_seen` 是否等于报告日）；该字段不写回滚动库。
-
-    首屏只带列表渲染必需字段：标题、80 字预览、来源/日期/分类/分数。
-    评分拆解、命中词、完整体摘要与正文全部在选中条目后从单篇 JSON
-    加载（`_mergeDetail`），否则 280 条 × 长篇摘要会把 HTML 推到 600KB+。
-    """
     result = []
     for item in items:
         category = item.get("category", UNCLASSIFIED)
@@ -545,10 +405,8 @@ def build_brief_items(items: list[dict], cat_index: dict[str, int],
         if cat is None:
             cat = BRIEF_PREFIX_ORDER.get(category[:1], 6)
         ai_summary = item.get("ai_summary") or ""
-        iid = item.get("item_id", "")
         result.append({
-            "id": iid,
-            "title": item.get("title", ""),
+            "id": item.get("item_id", ""), "title": item.get("title", ""),
             "ai": _brief_preview(ai_summary),
             "summary": ("" if ai_summary
                         else _brief_preview(item.get("summary") or "")),
@@ -556,8 +414,7 @@ def build_brief_items(items: list[dict], cat_index: dict[str, int],
             "source": item.get("source_name", ""),
             "date": (item.get("published_date") or item.get("first_seen") or "")[:10],
             "type": item.get("content_type", ""),
-            "stype": item.get("source_type", ""),
-            "cat": cat,
+            "stype": item.get("source_type", ""), "cat": cat,
             "hue": item.get("source_hue", 210),
             "score": item.get("confidence_score", 0),
             "raw": item.get("raw_score", item.get("confidence_score", 0)),
@@ -566,8 +423,7 @@ def build_brief_items(items: list[dict], cat_index: dict[str, int],
             "dec": item.get("filter_decision") or "accepted",
             "is_new": bool(edition and (item.get("first_seen") or "")[:10] == edition),
             "first_seen": item.get("first_seen", ""),
-            "url": item.get("url", ""),
-            "category": category,
+            "url": item.get("url", ""), "category": category,
             "ed": item.get("data_edition") or "",
             "relevance_score": item.get("relevance_score", 0),
         })
@@ -577,7 +433,6 @@ def build_brief_items(items: list[dict], cat_index: dict[str, int],
 def build_brief_meta(items: list[dict], groups: dict, edition: str,
                      total_count: int, review_count: int, window_days: int,
                      generate_time: str) -> dict:
-    """新版模板的刊头/分类元数据。"""
     categories = []
     for i, (cat_name, cat_items) in enumerate(groups.items()):
         prefix = cat_name[:1]
@@ -588,11 +443,9 @@ def build_brief_meta(items: list[dict], groups: dict, edition: str,
             name = re.sub(r"^[★●◐①②③④⑤⑥⑦]\s*", "", cat_name)
             short = name[:10]
             color = "#8e8e93"
-        categories.append({
-            "i": i, "prefix": prefix, "name": name, "short": short,
-            "color": color, "count": len(cat_items),
-        })
-
+        categories.append({"i": i, "prefix": prefix, "name": name,
+                           "short": short, "color": color,
+                           "count": len(cat_items)})
     year = 0
     try:
         d = datetime.strptime(edition, "%Y-%m-%d")
@@ -602,36 +455,29 @@ def build_brief_meta(items: list[dict], groups: dict, edition: str,
     except Exception:
         week = 0
         weekday = ""
-
-    sources = sorted({x.get("source_name", "") for x in items if x.get("source_name")})
+    sources = sorted({x.get("source_name", "") for x in items
+                      if x.get("source_name")})
     lead = ""
     for x in items:
         if x.get("filter_decision") != "review" and x.get("item_id"):
             lead = x["item_id"]
             break
-
     return {
-        "meta": {
-            "edition": edition, "year": year,
-            "week": week, "weekday": weekday,
-            "total": total_count, "review": review_count,
-            "sources": len(sources), "windowDays": window_days,
-            "updated": generate_time[11:16] if len(generate_time) >= 16 else "08:00",
-        },
-        "categories": categories,
-        "lead": lead,
-        "picks": [],
+        "meta": {"edition": edition, "year": year, "week": week,
+                 "weekday": weekday, "total": total_count,
+                 "review": review_count, "sources": len(sources),
+                 "windowDays": window_days,
+                 "updated": (generate_time[11:16]
+                             if len(generate_time) >= 16 else "08:00")},
+        "categories": categories, "lead": lead, "picks": [],
     }
 
 
 def save_weekly_data(items: list[dict], week_str: str):
-    """将本周数据保存为独立 JSON 文件（过渡期兼容，默认不再调用）"""
-    path = REPORTS_DIR / f"data_{week_str}.json"
-    atomic_write(path, items)
+    atomic_write(REPORTS_DIR / f"data_{week_str}.json", items)
 
 
 def _item_content_digest(item: dict) -> str:
-    """条目正文的稳定摘要，用于 manifest 完整性核对。"""
     payload = (item.get("content_html") or item.get("full_body")
                or item.get("ai_summary") or item.get("summary") or "")
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()
@@ -640,12 +486,6 @@ def _item_content_digest(item: dict) -> str:
 def build_report_manifest(accepted: list[dict], review: list[dict],
                           groups: dict, cat_index: dict, edition: str,
                           generated_at: str) -> dict:
-    """生成轻量报告清单，替代 all / review / cat 三族数据文件。
-
-    读者正文仍由单篇 ``data_<edition>_item_<id>.json`` 提供；本清单只保留
-    id / 标题 / 分类 / 来源 / URL / 收录决策 / 正文哈希，供保留期与运行审计
-    在不加载全文的情况下核对条目集合。
-    """
     accepted_ids = {str(x.get("item_id")) for x in accepted if x.get("item_id")}
     categories = []
     for idx, (cat_name, cat_items) in enumerate(groups.items()):
@@ -654,7 +494,6 @@ def build_report_manifest(accepted: list[dict], review: list[dict],
             "name": re.sub(r"^[★●◐①②③④⑤⑥⑦]\s*", "", cat_name),
             "count": len(cat_items),
         })
-
     rows = []
     for item in accepted + review:
         iid = str(item.get("item_id") or "")
@@ -662,8 +501,7 @@ def build_report_manifest(accepted: list[dict], review: list[dict],
             continue
         category = item.get("category") or ""
         rows.append({
-            "item_id": iid,
-            "title": item.get("title") or "",
+            "item_id": iid, "title": item.get("title") or "",
             "category": category,
             "category_index": cat_index.get(category, -1),
             "source_name": item.get("source_name") or "",
@@ -671,18 +509,11 @@ def build_report_manifest(accepted: list[dict], review: list[dict],
             "decision": "accepted" if iid in accepted_ids else "review",
             "content_sha256": _item_content_digest(item),
         })
-
     return {
-        "version": 1,
-        "edition": edition,
-        "generated_at": generated_at,
-        "counts": {
-            "accepted": len(accepted),
-            "review": len(review),
-            "items": len(rows),
-        },
-        "categories": categories,
-        "items": rows,
+        "version": 1, "edition": edition, "generated_at": generated_at,
+        "counts": {"accepted": len(accepted), "review": len(review),
+                   "items": len(rows)},
+        "categories": categories, "items": rows,
     }
 
 
@@ -690,18 +521,12 @@ def save_report_manifest(accepted: list[dict], review: list[dict],
                          groups: dict, cat_index: dict, edition: str,
                          generated_at: str) -> Path:
     path = REPORTS_DIR / f"data_{edition}_manifest.json"
-    manifest = build_report_manifest(
-        accepted, review, groups, cat_index, edition, generated_at)
-    atomic_write(path, manifest)
+    atomic_write(path, build_report_manifest(
+        accepted, review, groups, cat_index, edition, generated_at))
     return path
 
 
 def _remove_legacy_data(edition: str) -> int:
-    """删掉同一版遗留的 all / review / cat 文件（含 .gz）。
-
-    默认模式重跑当天报告时，上一轮可能还留着旧数据族；不清理会继续占磁盘，
-    也会让旧缓存页误以为兜底文件仍可用。
-    """
     paths = [REPORTS_DIR / f"data_{edition}.json",
              REPORTS_DIR / f"data_{edition}_review.json"]
     paths.extend(REPORTS_DIR.glob(f"data_{edition}_cat_*.json"))
@@ -719,27 +544,14 @@ def _remove_legacy_data(edition: str) -> int:
 
 def save_item_data(items: list[dict], edition: str,
                    keep_ids: set[str] | None = None) -> int:
-    """把每条正文单独落盘，供前端按篇懒加载。
-
-    移动端首次打开一篇文章只取 ``data_<edition>_item_<item_id>.json``
-    （约 20KB），不再整包拉取分类 JSON（最大一类约 2MB）。分类 / review /
-    all 三族默认停写，旧归档页仍保留它们作为缓存兜底。
-
-    ``keep_ids`` 是当前窗口仍在展示的条目：同一天重跑时，早先写入但本轮
-    未被重新选中的单篇文件必须保留，否则滚动窗口里指向本版的条代会 404。
-    """
-    written: set[str] = set()
+    written = set()
     for item in items:
         iid = str(item.get("item_id") or "")
-        # item_id 是 URL 的 sha1 前 16 位；仍做一次白名单校验，杜绝路径穿越
         if not iid or not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", iid):
             continue
         path = REPORTS_DIR / f"data_{edition}_item_{iid}.json"
         atomic_write(path, item)
         written.add(path.name)
-
-    # 同一天重跑时条目集合可能变化：清掉本次未写入、且不在当前窗口内的
-    # 旧单篇文件，避免残留；窗口内旧条目（可能来自早先同版运行）保留。
     keep = keep_ids if keep_ids is not None else {
         str(x.get("item_id")) for x in items if x.get("item_id")}
     for old in REPORTS_DIR.glob(f"data_{edition}_item_*.json"):
@@ -761,12 +573,9 @@ def save_item_data(items: list[dict], edition: str,
     return len(written)
 
 
-PARSED_ITEMS_PATH_FALLBACK = DATA_DIR / "parsed_items.json"
-
-
 def _load_report_items() -> tuple[list[dict], str]:
-    """按优先级装载报告数据，返回 (条目, 来源文件)"""
-    for path in (TRANSLATED_ITEMS_PATH, ENHANCED_ITEMS_PATH, CLASSIFIED_ITEMS_PATH):
+    for path in (TRANSLATED_ITEMS_PATH, ENHANCED_ITEMS_PATH,
+                 CLASSIFIED_ITEMS_PATH):
         if path.exists():
             with open(path, "r", encoding="utf-8") as f:
                 data = json.load(f)
@@ -774,16 +583,12 @@ def _load_report_items() -> tuple[list[dict], str]:
                 raise ValueError(f"{path.name} 内容不是列表，文件可能已损坏")
             return data, path.name
     raise FileNotFoundError(
-        "找不到任何可用的报告数据源（translated_items.json / enhanced_items.json / "
-        "classified_items.json 均不存在）。请检查管道前序步骤是否失败。")
+        "找不到任何可用的报告数据源（translated_items.json / "
+        "enhanced_items.json / classified_items.json 均不存在）。"
+        "请检查管道前序步骤是否失败。")
 
 
 def _precompress_reports(week_str: str):
-    """预压缩报告数据 JSON 文件。
-
-    单篇正文文件（data_*_item_*.json）只是前端按需取用，由 Caddy 在传输层
-    压缩；若也给它们生成 .gz，同版会多出上百个小文件且没人读取。
-    """
     for f in REPORTS_DIR.glob(f"data_{week_str}*.json"):
         if "_item_" in f.name:
             continue
@@ -795,48 +600,38 @@ def _precompress_reports(week_str: str):
 def generate_report():
     items, source_file = _load_report_items()
     print(f"[REPORT] 数据来源: {source_file}（{len(items)} 条）")
-
     now = datetime.now()
     edition = get_edition(now)
-
     report_cfg = _load_report_config()
     rolling_cfg = report_cfg.get("rolling", {}) or {}
     rolling_enabled = bool(rolling_cfg.get("enabled", True))
     try:
-        window_days = max(1, int(rolling_cfg.get("window_days", DEFAULT_WINDOW_DAYS)))
+        window_days = max(1, int(
+            rolling_cfg.get("window_days", DEFAULT_WINDOW_DAYS)))
     except (TypeError, ValueError):
         window_days = DEFAULT_WINDOW_DAYS
     profile = _load_reader_profile()
-    # 0 = 不限；不再用 max(1, ...) 把 0 抬成 1
-    max_total = _cfg_int(
-        profile.get("max_total_items"), DEFAULT_MAX_TOTAL_ITEMS)
+    max_total = _cfg_int(profile.get("max_total_items"), DEFAULT_MAX_TOTAL_ITEMS)
     window_max_per_source = _cfg_int(
         rolling_cfg.get("max_per_source"), DEFAULT_WINDOW_MAX_PER_SOURCE)
     window_max_per_series = _cfg_int(rolling_cfg.get("max_per_series"), 1)
-
-    # 滚动窗口的日期区间（含今天往前 window_days-1 天）
     window_start = now - timedelta(days=window_days - 1)
     date_range = f"{window_start.strftime('%Y.%m.%d')}-{now.strftime('%Y.%m.%d')}"
 
-    # 今日新增条目：单源/系列配额 → 相关性排序 → 总量上限。
-    # 规则抽到 select_display_items()，翻译步骤复用同一份，避免两处漂移。
     accepted_today, review_items = select_display_items(items)
     _materialize_content_html(accepted_today + review_items)
-
-    # 正文图片本地化：只给**今天新增**的条目下载。窗口内旧条目的
-    # content_html 已经是 /reports/assets/... 本地路径，重复跑不会产生
-    # 额外请求；待复核条目是当天数据，也一并处理。
     try:
         img_stats = localize_items(accepted_today + review_items)
         if img_stats.get("items_with_html"):
             skipped = img_stats.get("images_skipped_host", 0)
             print(f"[IMAGES] 正文图片: 本地化 {img_stats['images_localized']} 张，"
-                  f"复用 {img_stats['images_reused']} 张，失败 {img_stats['images_failed']} 张"
+                  f"复用 {img_stats['images_reused']} 张，失败 "
+                  f"{img_stats['images_failed']} 张"
                   + (f"，跳过已知死主机 {skipped} 张" if skipped else "")
                   + (f"（新增 {img_stats['bytes'] / 1024:.0f} KB，图片步骤 "
                      f"{img_stats.get('seconds', 0):.1f}s，其中下载 "
                      f"{img_stats.get('download_seconds', 0):.1f}s）"))
-    except Exception as e:  # noqa: BLE001 — 图片是锦上添花，不能拖垮报告
+    except Exception as e:
         print(f"[IMAGES] 图片本地化失败，保留原链: {type(e).__name__}: {e}")
 
     json_today = build_json_items(accepted_today)
@@ -844,104 +639,74 @@ def generate_report():
     for x in json_today + json_review:
         x["data_edition"] = edition
 
-    # 近 N 天累加：store 存的是最终上屏 JSON 快照，渲染直接复用。
-    # 待复核条目只保留当天的，不进入滚动窗口。
     if rolling_enabled:
-        window_items, roll_stats = update_store(json_today, window_days=window_days)
+        window_items, roll_stats = update_store(json_today,
+                                                window_days=window_days)
         print(f"[ROLLING] 窗口 {window_days} 天：新增 {roll_stats['added']} 条，"
-              f"刷新 {roll_stats['refreshed']} 条，过期删除 {roll_stats['expired']} 条，"
-              f"窗口共 {roll_stats['total']} 条")
+              f"刷新 {roll_stats['refreshed']} 条，过期删除 "
+              f"{roll_stats['expired']} 条，窗口共 {roll_stats['total']} 条")
     else:
         window_items = json_today
 
-    # 隐藏分类（⑦ 商业动态）在排版前就剔除，避免它先占掉 120 条名额再被丢掉
     hidden_count = sum(1 for x in window_items
                        if x.get("category") in HIDDEN_REPORT_CATEGORIES)
     if hidden_count:
-        print(f"[REPORT] 隐藏分类 ⑦ 产业与商业动态 {hidden_count} 条（仅保留在后台/待复核）")
+        print(f"[REPORT] 隐藏分类 ⑦ 产业与商业动态 {hidden_count} 条"
+              "（仅保留在后台/待复核）")
         window_items = [x for x in window_items
                         if x.get("category") not in HIDDEN_REPORT_CATEGORIES]
 
-    # 窗口级排版：相关性降序 → 单源/系列配额 → 总量上限
-    accepted_items = layout_window(window_items, max_total=max_total,
-                                   max_per_source=window_max_per_source,
-                                   max_series_per_source=window_max_per_series,
-                                   **_fresh_options())
-
+    accepted_items = layout_window(
+        window_items, max_total=max_total,
+        max_per_source=window_max_per_source,
+        max_series_per_source=window_max_per_series, **_fresh_options())
     json_items = accepted_items + json_review
-
-    # 主题分类（①~⑦）：供侧栏导航、分类计数与分类 JSON 使用。
     groups = group_by_category(accepted_items)
     cat_index = {name: i for i, name in enumerate(groups)}
-
     all_items = accepted_items + json_review
-
     total_count = len(accepted_items)
     review_count = len(json_review)
 
-    # 翻译状态（用于模板展示提示横幅）
     translation_warning = ""
     translation_status_path = DATA_DIR / "translation_status.json"
     if translation_status_path.exists():
         try:
             with open(translation_status_path, encoding="utf-8") as f:
                 ts = json.load(f)
-            # 新增额度耗尽/鉴权失败/SDK 缺失三种状态：报告顶部也要给出原因，
-            # 不能只写“部分内容未翻译”而让人以为是偶发失败。
             if ts.get("status") in ("unavailable", "partial", "quota_exhausted",
                                     "auth_failed", "sdk_missing"):
                 translation_warning = ts.get("message", "部分内容未能翻译")
         except Exception:
             pass
 
-    # 主题分类标题与数量（侧栏导航；前缀由模板统一加，这里只保留分类名）
-    cat_names = []
-    cat_counts = []
+    cat_names, cat_counts = [], []
     for cat in groups:
-        name = re.sub(r"^[★●◐①②③④⑤⑥⑦]\s*", "", cat)
-        cat_names.append(name)
+        cat_names.append(re.sub(r"^[★●◐①②③④⑤⑥⑦]\s*", "", cat))
         cat_counts.append(len(groups[cat]))
 
-    env = Environment(loader=FileSystemLoader(str(TEMPLATES_DIR)), autoescape=True)
+    env = Environment(loader=FileSystemLoader(str(TEMPLATES_DIR)),
+                      autoescape=True)
     template = env.get_template("weekly_report.html")
-
     brief_items = build_brief_items(json_items, cat_index, edition)
     brief_meta = build_brief_meta(
         json_items, groups, edition, total_count, review_count,
         window_days, now.strftime("%Y-%m-%d %H:%M"))
-
     html = template.render(
-        week_str=edition,
-        window_days=window_days,
-        date_range=date_range,
+        week_str=edition, window_days=window_days, date_range=date_range,
         generate_time=now.strftime("%Y-%m-%d %H:%M"),
-        total_count=total_count,
-        review_count=review_count,
-        groups=groups,
-        json_items=json_items,
-        translation_warning=translation_warning,
-        cat_names=cat_names,
-        cat_counts=cat_counts,
-        brief_items=brief_items,
+        total_count=total_count, review_count=review_count, groups=groups,
+        json_items=json_items, translation_warning=translation_warning,
+        cat_names=cat_names, cat_counts=cat_counts, brief_items=brief_items,
         brief_meta=brief_meta,
         brief_items_json=_json_for_script(brief_items),
-        brief_meta_json=_json_for_script(brief_meta),
-    )
+        brief_meta_json=_json_for_script(brief_meta))
 
-    # ── 渲染成功后才落盘 ──
-    # 顺序很关键：data_*.json 是前端按需加载详情的依据，必须先确保 HTML
-    # 能成功渲染，否则会出现“新数据 + 旧页面”的不一致
     REPORTS_DIR.mkdir(parents=True, exist_ok=True)
-    # 7 天过渡开关：旧浏览器缓存页仍可能按分类 JSON 懒加载。
-    # 默认只写 manifest + 单篇；需要兜底时在 .env 设 REPORT_LEGACY_DATA=1，
-    # 过渡期结束后删除本分支与模板里的 _loadCatDetail 兜底。
     legacy = os.environ.get("REPORT_LEGACY_DATA", "").strip().lower() in (
         "1", "true", "yes", "on")
-    # 只写今天新增/待复核条目的单篇 JSON；窗口内旧条目的文件留在各自版本，
-    # 由前端按 item.ed（data_edition）定位，避免每天重写 140 份正文。
     window_ids = {str(x.get("item_id")) for x in json_items if x.get("item_id")}
-    item_file_count = save_item_data(
-        json_today + json_review, edition, keep_ids=window_ids)
+    item_file_count = save_item_data(json_today + json_review, edition,
+                                     keep_ids=window_ids)
     manifest_path = save_report_manifest(
         accepted_items, json_review, groups, cat_index, edition,
         now.strftime("%Y-%m-%d %H:%M:%S"))
@@ -950,30 +715,26 @@ def generate_report():
         save_weekly_data(json_review, f"{edition}_review")
         for cat_idx, (cat_name, cat_items) in enumerate(groups.items()):
             save_weekly_data(cat_items, f"{edition}_cat_{cat_idx}")
-        print("[REPORT] 兼容模式：仍写 all/review/cat 数据文件（REPORT_LEGACY_DATA=1）")
+        print("[REPORT] 兼容模式：仍写 all/review/cat 数据文件"
+              "（REPORT_LEGACY_DATA=1）")
     else:
         removed = _remove_legacy_data(edition)
         if removed:
             print(f"[REPORT] 清理同版遗留数据文件 {removed} 个")
-    print(f"[REPORT] 单篇正文 JSON: {item_file_count} 个；清单: {manifest_path.name}")
-
+    print(f"[REPORT] 单篇正文 JSON: {item_file_count} 个；"
+          f"清单: {manifest_path.name}")
     atomic_write_text(LATEST_REPORT, html)
-
     print(f"[REPORT] 日报生成完成: {LATEST_REPORT}")
     print(f"[REPORT] 共 {total_count} 条（窗口 {window_days} 天，"
           f"其中 {review_count} 条待复核）")
-
-    # 清理过期图片目录（保留当前条目引用的目录，避免误删正在用的图）
     try:
         removed = prune_assets(keep_ids={i.get("item_id") for i in all_items
                                          if i.get("item_id")})
         if removed:
             print(f"[IMAGES] 清理过期图片目录 {removed} 个")
-    except Exception as e:  # noqa: BLE001
+    except Exception as e:
         print(f"[IMAGES] 清理过期目录失败: {type(e).__name__}: {e}")
-
     _precompress_reports(edition)
-
     return str(LATEST_REPORT)
 
 
