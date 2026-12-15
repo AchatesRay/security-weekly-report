@@ -22,7 +22,7 @@
 import re
 from urllib.parse import urljoin, urlparse
 
-from bs4 import BeautifulSoup, NavigableString, Tag
+from bs4 import BeautifulSoup, Comment, NavigableString, Tag
 
 # 单篇正文 HTML 上限：防止个别页面把 data_*.json 撑爆
 MAX_FRAGMENT_CHARS = 200_000
@@ -199,6 +199,11 @@ def sanitize_fragment(html_text: str, base_url: str = "",
         soup = BeautifulSoup(html_text, "lxml")
     except Exception:
         return ""
+
+    # 注释不属于正文。不先删除的话，_normalize_text 会把 Comment 当成文本
+    # 节点重写，注释里的旧模板 HTML 会以转义文本形式漏到正文里。
+    for node in soup.find_all(string=lambda s: isinstance(s, Comment)):
+        node.extract()
 
     for tag in soup.find_all(DROP_TAGS):
         tag.decompose()

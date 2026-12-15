@@ -444,6 +444,9 @@ sources:
   type: scraper
   language: zh
   enabled: true
+  # 正文页 div#right 是「热门文章 / 调研报告」侧栏；不指定正文层时
+  # 通用容器选择会把侧栏与标题/标签栏一并吞进正文（短正文尤其明显）。
+  content_selector: "#detail > div.detail"
   scraper_config:
     article_selector: "ul.list > li"
     title_selector: "h3.title a"

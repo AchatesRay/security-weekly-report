@@ -11,7 +11,7 @@ import urllib.parse
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
-from bs4 import BeautifulSoup, NavigableString, Tag
+from bs4 import BeautifulSoup, Comment, NavigableString, Tag
 
 try:
     import trafilatura
@@ -237,6 +237,27 @@ def _protected_ids(container) -> set:
     ids.add(id(container))
     ids.update(id(p) for p in container.parents)
     return ids
+
+
+def _drop_comments(soup: BeautifulSoup) -> None:
+    """删除 HTML 注释节点。
+
+    BeautifulSoup 把注释当成 NavigableString 的子类，`get_text()` 与
+    块级遍历都会把注释内容当正文；部分 CMS 会把旧模板整段注释留在页面里
+    （实测数世咨询的页头面包屑），不清理就会漏进摘要与正文。
+    """
+    for node in soup.find_all(string=lambda s: isinstance(s, Comment)):
+        node.extract()
+
+
+def _select_container(soup: BeautifulSoup, selector: str):
+    """按信源配置的 CSS 选择器取正文容器；选择器无效或未命中返回 None。"""
+    if not selector:
+        return None
+    try:
+        return soup.select_one(selector)
+    except Exception:
+        return None
 
 
 def _is_boilerplate_element(elem) -> bool:
@@ -624,16 +645,22 @@ def _clean_chrome_blocks(container) -> None:
 
 
 def _custom_extract_pair(html_text: str, base_url: str = "",
-                         title: str = "") -> tuple[str, str]:
-    """同一棵 DOM 先取纯文本，再清开头并序列化为净化 HTML。"""
+                         title: str = "", selector: str = "") -> tuple[str, str]:
+    """同一棵 DOM 先取纯文本，再清开头并序列化为净化 HTML。
+
+    selector 来自信源配置 `content_selector`：站点模板差异用配置表达，
+    未配置时仍走通用的容器打分逻辑。
+    """
     text, content_html = "", ""
     try:
         soup = BeautifulSoup(html_text, 'lxml')
+        _drop_comments(soup)
         _prepare_pre_blocks(soup)
         _decode_encrypted_links(soup)
-        guarded = _locate_content(soup)
+        guarded = _select_container(soup, selector) or _locate_content(soup)
         _remove_boilerplate_elements(soup, _protected_ids(guarded))
-        container = _locate_content(soup) or guarded or soup
+        container = (_select_container(soup, selector)
+                     or _locate_content(soup) or guarded or soup)
         rendered = container.select_one('div.js-message-html')
         if (rendered is not None and container.find('textarea') is not None
                 and len(rendered.get_text(strip=True)) >= 100):
@@ -664,10 +691,10 @@ def _custom_extract_pair(html_text: str, base_url: str = "",
     return text, content_html
 
 
-def extract_text_from_html(html_text: str) -> str:
+def extract_text_from_html(html_text: str, selector: str = "") -> str:
     if not html_text:
         return ""
-    return _custom_extract_pair(html_text)[0]
+    return _custom_extract_pair(html_text, selector=selector)[0]
 
 
 def _needs_second_opinion(html_text: str, custom_text: str) -> bool:
@@ -750,11 +777,12 @@ def _trafilatura_html(html_text: str, base_url: str) -> str:
 
 
 def extract_text_and_html_cascade(html_text: str, base_url: str = "",
-                                  title: str = "") -> tuple[str, str, str, str]:
+                                  title: str = "",
+                                  selector: str = "") -> tuple[str, str, str, str]:
     """一次自研抽取；两个 trafilatura 第二意见仍分别按原口径判断。"""
     if not html_text:
         return "", "custom", "", "custom"
-    text, content_html = _custom_extract_pair(html_text, base_url, title)
+    text, content_html = _custom_extract_pair(html_text, base_url, title, selector)
     text_strategy = "custom"
     if _fallback_enabled() and _needs_second_opinion(html_text, text):
         rescued = _trafilatura_text(html_text)
@@ -776,18 +804,21 @@ def extract_text_and_html_cascade(html_text: str, base_url: str = "",
 
 
 def extract_html_cascade(html_text: str, base_url: str = "",
-                         title: str = "") -> tuple[str, str]:
+                         title: str = "",
+                         selector: str = "") -> tuple[str, str]:
     _, _, content_html, source = extract_text_and_html_cascade(
-        html_text, base_url, title)
+        html_text, base_url, title, selector)
     return content_html, source
 
 
-def extract_text_cascade(html_text: str) -> tuple[str, str]:
-    text, strategy, _, _ = extract_text_and_html_cascade(html_text)
+def extract_text_cascade(html_text: str,
+                         selector: str = "") -> tuple[str, str]:
+    text, strategy, _, _ = extract_text_and_html_cascade(
+        html_text, selector=selector)
     return text, strategy
 
 
-def fetch_article_content(url: str, title: str = ""
+def fetch_article_content(url: str, title: str = "", selector: str = ""
                           ) -> tuple[str | None, str, str, str, str]:
     timeout = _request_timeout()
     try:
@@ -800,7 +831,7 @@ def fetch_article_content(url: str, title: str = ""
     if "html" not in resp.header("content-type", "").lower():
         return None, "", "skipped_content_type", "custom", "custom"
     text, strategy, content_html, html_source = extract_text_and_html_cascade(
-        resp.text, resp.url or url, title)
+        resp.text, resp.url or url, title, selector)
     if len(text) < 200:
         if fragment_text_length(content_html) >= 200:
             try:
@@ -814,8 +845,9 @@ def fetch_article_content(url: str, title: str = ""
 
 
 def _fetch_one(item: dict):
+    selector = (item.get("source_flags") or {}).get("content_selector") or ""
     body, content_html, status, strategy, html_source = fetch_article_content(
-        item.get("url", "") or "", item.get("title", "") or "")
+        item.get("url", "") or "", item.get("title", "") or "", selector)
     return item, body, content_html, status, strategy, html_source
 
 

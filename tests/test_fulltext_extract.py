@@ -21,6 +21,45 @@ HTML = """<!doctype html><html><body>
 </body></html>"""
 
 
+COMMENT_NOISE_HTML = """<!doctype html><html><body>
+<div id="main">
+  <!-- <div id="location"><ul><li>首页</li><li>观点观察</li></ul></div> -->
+  <div class="detail">
+    <p>这是正文第一段，用来验证被注释掉的旧模板不会漏进正文。它需要写得足够长，才能在容器候选里通过最小文本量检查，并确认注释内容既不出现在纯文本里，也不出现在结构化 HTML 里。</p>
+    <p>这是正文第二段，继续说明同一件事：注释是给开发者看的，读者不应该看到面包屑导航、阅读数之类的旧模板残留。这一段同样需要一定的长度，保证正文容器被正确识别。</p>
+  </div>
+</div>
+</body></html>"""
+
+DWCON_LIKE_HTML = """<!doctype html><html><body>
+<div id="layout">
+  <div id="main" class="container">
+    <div id="left">
+      <div id="detail">
+        <h3 class="title">示例文章标题</h3>
+        <dl class="tags"><dd><span>新闻</span></dd><dd><span>1天前</span></dd></dl>
+        <div class="detail">
+          <p>这是文章正文的第一段。站点右栏挂着其他文章列表，短正文时如果按文本量选容器，会把右栏一起吞进来，所以这里用信源级正文选择器精确圈定正文层。</p>
+          <h2>小节标题</h2>
+          <p>这是文章正文的第二段，需要足够长以通过最小文本量检查，并确认侧栏里的其他文章标题不会混进正文。正文里的表格应当保留，侧栏里的缩略图与阅读数应当全部消失。</p>
+          <table><tr><th>维度</th><th>传统方式</th></tr><tr><td>周期</td><td>年度</td></tr></table>
+        </div>
+      </div>
+    </div>
+    <div id="right">
+      <div class="floor">
+        <h2 class="title">热门文章</h2>
+        <ul class="list-sm">
+          <li><a href="/post/1"><img src="/a.jpg" alt="一"/></a><dl><dd><span>28天前</span></dd></dl><h3>侧栏文章一</h3></li>
+          <li><a href="/post/2"><img src="/b.jpg" alt="二"/></a><dl><dd><span>21天前</span></dd></dl><h3>侧栏文章二</h3></li>
+          <li><a href="/post/3"><img src="/c.jpg" alt="三"/></a><dl><dd><span>18天前</span></dd></dl><h3>侧栏文章三</h3></li>
+        </ul>
+      </div>
+    </div>
+  </div>
+</div>
+</body></html>"""
+
 # 看雪 293061 的真实密文（前 3 位是 salt，其余是编码后的 base64）
 KX_CIPHER = (
     'b01K9s2c8@1M7s2y4Q4x3@1q4Q4x3V1k6Q4x3V1k6Y4K9i4c8Z5N6h3u0Q4x3X3g2U0L8$3#2'
@@ -165,3 +204,27 @@ class FulltextPairTest(unittest.TestCase):
 
         self.assertIn("这是文章正文的第一段", text)
         self.assertNotIn("评论区内容一", text)
+
+    def test_html_comments_never_reach_body(self):
+        """被注释掉的旧模板（面包屑/阅读数）不应出现在文本与 HTML 里。"""
+        with mock.patch.object(ft, "_fallback_enabled", return_value=False):
+            text, _, content_html, _ = ft.extract_text_and_html_cascade(
+                COMMENT_NOISE_HTML, "https://example.com/a")
+
+        self.assertIn("这是正文第一段", text)
+        for noise in ("location", "观点观察", "首页", "&lt;"):
+            self.assertNotIn(noise, text)
+            self.assertNotIn(noise, content_html)
+
+    def test_source_content_selector_excludes_sidebar(self):
+        """信源指定正文选择器时，右栏热门文章与标题/标签栏都不进正文。"""
+        with mock.patch.object(ft, "_fallback_enabled", return_value=False):
+            text, _, content_html, _ = ft.extract_text_and_html_cascade(
+                DWCON_LIKE_HTML, "https://www.dwcon.cn/post/1",
+                "示例文章标题", "#detail > div.detail")
+
+        self.assertIn("这是文章正文的第一段", text)
+        self.assertIn("<table>", content_html)
+        for noise in ("热门文章", "侧栏文章一", "示例文章标题", "1天前", "28天前"):
+            self.assertNotIn(noise, text)
+            self.assertNotIn(noise, content_html)

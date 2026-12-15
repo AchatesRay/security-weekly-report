@@ -437,6 +437,9 @@ def _source_rules(cfg_sources: list[dict]):
         values = {}
         if src.get("fulltext") is False:
             values["fulltext"] = False
+        selector = src.get("content_selector")
+        if isinstance(selector, str) and selector.strip():
+            values["content_selector"] = selector.strip()
         if isinstance(src.get("pass_through"), dict) and src["pass_through"].get("enabled"):
             values["pass_through"] = src["pass_through"]
         if values:
@@ -486,6 +489,9 @@ def parse_all() -> list[dict]:
         values = {}
         if src.get("fulltext") is False:
             values["fulltext"] = False
+        selector = src.get("content_selector")
+        if isinstance(selector, str) and selector.strip():
+            values["content_selector"] = selector.strip()
         if isinstance(src.get("pass_through"), dict) and src["pass_through"].get("enabled"):
             values["pass_through"] = src["pass_through"]
         if values:
