@@ -1392,8 +1392,21 @@ function renderAIReview() {
         + '<br><span class="text-muted">' + escHtml(cat.reason || '') + '</span></div>');
     }
     if (q.score !== undefined) {
+      var issueNames = { sidebar:'侧栏', breadcrumb:'面包屑', template:'模板文字', duplicate:'重复段', truncated:'截断', encoding:'乱码' };
+      var issueGroups = [], issueIndex = {};
+      (q.issues || []).forEach(function(i) {
+        var t = String(i.type || '');
+        if (!issueIndex[t]) { issueIndex[t] = { type: t, quotes: [] }; issueGroups.push(issueIndex[t]); }
+        if (i.quote) issueIndex[t].quotes.push(String(i.quote));
+      });
+      var issueText = issueGroups.map(function(g) {
+        var label = (issueNames[g.type] || g.type) + (g.quotes.length > 1 ? ' ×' + g.quotes.length : '');
+        var first = g.quotes.length ? g.quotes[0] : '';
+        if (first.length > 40) first = first.slice(0, 40) + '…';
+        return label + (first ? '（' + escHtml(first) + (g.quotes.length > 1 ? ' 等' : '') + '）' : '');
+      }).join('；');
       bits.push('<div class="review-box"><b>正文质检：</b>' + q.score + ' 分'
-        + (q.issues && q.issues.length ? '；问题 ' + q.issues.map(function(i){ return escHtml(i.type); }).join('、') : '')
+        + (issueText ? '；问题 ' + issueText : '')
         + (q.suggested_selector ? '<br><span class="text-muted">建议选择器：' + escHtml(q.suggested_selector) + '</span>' : '') + '</div>');
     }
     if (x.dedup_ai && x.dedup_ai.length) {
