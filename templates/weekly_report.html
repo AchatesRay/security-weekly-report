@@ -157,10 +157,15 @@ svg{display:block}
 }
 
 
-/* ── AI 今日要点（可整块隐藏） ─────────────────────────── */
+/* ── AI 今日要点（折叠栏，默认折叠） ─────────────────────── */
 .digest{flex:0 0 auto;padding:13px var(--pad) 12px;border-bottom:1px solid var(--line);background:linear-gradient(180deg,rgba(var(--accent-rgb),.045),transparent)}
-.digest-head{display:flex;align-items:baseline;gap:12px;flex-wrap:wrap;margin-bottom:7px}
-.digest-kicker{font-size:9px;letter-spacing:.16em;color:var(--accent);font-weight:600;white-space:nowrap}
+.digest-head{display:flex;align-items:baseline;gap:12px;flex-wrap:wrap;cursor:pointer;user-select:none;-webkit-user-select:none}
+.digest-head:focus-visible{outline:2px solid var(--accent);outline-offset:3px;border-radius:3px}
+.digest-kicker{font-size:9px;letter-spacing:.16em;color:var(--accent);font-weight:600;white-space:nowrap;display:inline-flex;align-items:center;gap:5px}
+.digest-toggle{display:inline-block;font-size:8px;transition:transform .18s ease;transform:rotate(0deg)}
+.digest.expanded .digest-toggle{transform:rotate(90deg)}
+.digest-body{display:none}
+.digest.expanded .digest-body{display:block}
 .digest h2{font-family:var(--font-display);font-size:17px;line-height:1.35;font-weight:600;letter-spacing:-.01em}
 .digest-list{list-style:none;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px 26px;margin:0;padding:0;counter-reset:digest}
 .digest-list li{position:relative;padding-left:20px;font-size:12px;line-height:1.62;color:var(--ink-2);counter-increment:digest}
@@ -592,13 +597,15 @@ html.reader-open,body.reader-open{overflow:hidden}
 
 
 {% if digest %}
-<section class="digest" aria-label="今日要点">
-  <div class="digest-head"><span class="digest-kicker">AI 今日要点</span><h2>{{ digest.headline }}</h2></div>
-  <ol class="digest-list">
-    {% for b in digest.bullets %}<li>{{ b.text }}</li>{% endfor %}
-  </ol>
-  {% if digest.trend %}<p class="digest-trend">{{ digest.trend }}</p>{% endif %}
-  {% if digest.watchlist %}<p class="digest-watch">继续观察：{{ digest.watchlist|join(' · ') }}</p>{% endif %}
+<section class="digest" id="digest" aria-label="今日要点">
+  <div class="digest-head" id="digestToggle" role="button" tabindex="0" aria-expanded="false" aria-controls="digestBody"><span class="digest-kicker">AI 今日要点<span class="digest-toggle" aria-hidden="true">▶</span></span><h2>{{ digest.headline }}</h2></div>
+  <div class="digest-body" id="digestBody">
+    <ol class="digest-list">
+      {% for b in digest.bullets %}<li>{{ b.text }}</li>{% endfor %}
+    </ol>
+    {% if digest.trend %}<p class="digest-trend">{{ digest.trend }}</p>{% endif %}
+    {% if digest.watchlist %}<p class="digest-watch">继续观察：{{ digest.watchlist|join(' · ') }}</p>{% endif %}
+  </div>
 </section>
 {% endif %}
 
@@ -2186,6 +2193,21 @@ BRIEF.items = _allItems;
     }
   }
   if (mq.addEventListener) mq.addEventListener('change', onBreakpoint);
+
+  /* ── AI 今日要点折叠栏（默认折叠，点击标题展开/收起） ── */
+  (function initDigestToggle(){
+    var sec = document.getElementById('digest');
+    var head = document.getElementById('digestToggle');
+    if (!sec || !head) return;
+    function toggle(){
+      var open = sec.classList.toggle('expanded');
+      head.setAttribute('aria-expanded', open ? 'true' : 'false');
+    }
+    head.addEventListener('click', toggle);
+    head.addEventListener('keydown', function(e){
+      if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggle(); }
+    });
+  })();
 
   /* ── 启动 ─────────────────────────────────────────── */
   renderFilters();
