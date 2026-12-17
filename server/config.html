@@ -202,6 +202,19 @@ td .btn-icon:hover { color:var(--danger); background:var(--danger-soft); }
 .verdict-exclude { color:#e5484d;font-weight:600 }
 .verdict-include { color:#2f9e44;font-weight:600 }
 .verdict-uncertain { color:#f08c00;font-weight:600 }
+.compare-stats { display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:10px;margin-bottom:14px }
+.compare-stat { background:var(--surface);border:1px solid var(--border-light);border-radius:var(--radius);padding:10px 12px }
+.compare-stat .num { font-size:20px;font-weight:700;color:var(--text) }
+.compare-stat .lbl { font-size:11px;color:var(--text-muted);margin-top:2px }
+.compare-grid { display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-top:8px }
+.compare-panel { background:var(--bg);border:1px solid var(--border-light);border-radius:6px;padding:10px 12px;min-width:0 }
+.compare-panel h5 { font-size:11px;font-weight:700;color:var(--text-secondary);margin-bottom:5px;letter-spacing:.3px }
+.compare-panel .txt { font-size:12.5px;line-height:1.7;white-space:pre-wrap;word-break:break-word }
+.compare-evidence { font-size:11.5px;line-height:1.6;color:var(--text-secondary);margin-top:8px;background:var(--surface);border-left:2px solid var(--accent);padding:6px 9px }
+.compare-actions { display:flex;gap:7px;margin-top:9px;flex-wrap:wrap;align-items:center }
+.compare-actions .btn.selected { outline:2px solid var(--accent); outline-offset:1px }
+.compare-actions .feedback-label { font-size:11px;color:var(--text-muted);margin-left:auto }
+@media (max-width:900px) { .compare-grid { grid-template-columns:1fr; } }
 
 </style>
 </head>
@@ -220,6 +233,7 @@ td .btn-icon:hover { color:var(--danger); background:var(--danger-soft); }
       <div class="nav-item" data-tab="translate"><span class="nav-icon">🌐</span> 翻译配置</div>
       <div class="nav-item" data-tab="credentials"><span class="nav-icon">🔑</span> 接口与密钥</div>
       <div class="nav-item" data-tab="ai"><span class="nav-icon">🤖</span> AI 辅助</div>
+      <div class="nav-item" data-tab="compare"><span class="nav-icon">🧪</span> 效果对比</div>
       <div class="nav-item" data-tab="review"><span class="nav-icon">🧐</span> 待复核</div>
       <div class="nav-item" data-tab="pipeline"><span class="nav-icon">⚡</span> 管道控制</div>
     </nav>
@@ -467,6 +481,24 @@ td .btn-icon:hover { color:var(--danger); background:var(--danger-soft); }
       <div class="text-muted" style="margin-top:8px">保存后下次运行管道生效；测试连接会真实调用一次模型（约几十 token）。</div>
     </div>
 
+    <!-- Tab: AI 效果对比 -->
+    <div class="tab-content" id="tab-compare">
+      <div class="page-title">🧪 AI 效果对比</div>
+      <div class="page-desc">并排查看规则摘要与 AI 摘要，逐条打分；影子模式下 AI 内容不会进报告，这里只做质量对比</div>
+      <div class="flex gap mb" style="align-items:center;flex-wrap:wrap">
+        <select id="compareFilter" onchange="renderAICompare()" style="padding:6px 10px;border:1px solid var(--border);border-radius:var(--radius);font-size:12px">
+          <option value="all">全部</option>
+          <option value="unrated">只看未评价</option>
+          <option value="rated">只看已评价</option>
+          <option value="factual_error">只看有事实错误</option>
+        </select>
+        <button class="btn btn-outline btn-sm" onclick="loadAICompare()">刷新</button>
+        <span class="text-muted" id="compareCount" style="font-size:12px"></span>
+      </div>
+      <div class="compare-stats" id="compareStats"></div>
+      <div id="compareList"><div class="text-muted">正在读取对比数据…</div></div>
+    </div>
+
     <!-- Tab: 待复核 -->
     <div class="tab-content" id="tab-review">
       <div class="page-title">🧐 待复核 / AI 辅助队列</div>
@@ -562,6 +594,7 @@ function switchTab(name) {
   var tab = document.getElementById('tab-' + name);
   if (tab) tab.classList.add('active');
   if (name === 'ai') loadAIStatus();
+  if (name === 'compare') loadAICompare();
   if (name === 'review') loadAIReview();
   if (name === 'credentials') loadCredentials();
 }
@@ -1108,6 +1141,7 @@ function clearLog() {
 var AI_TASK_LABELS = { summary:'摘要重写', digest:'日报综述', review:'灰区二审',
   category:'分类复核', quality:'正文质检', dedup:'同事件去重' };
 var _aiStatus = null, _aiReview = [];
+var _aiCompare = null;
 
 function loadAIStatus() {
   api('GET', '/api/config/ai_status').then(function(r) {
@@ -1200,6 +1234,125 @@ function testAI(btnId) {
   });
 }
 
+// -- AI 摘要效果对比 --
+var AI_COMPARE_ACTIONS = {
+  summary_ai: { label: 'AI 更好', choice: 'ai_better', cls: 'btn-success' },
+  summary_rule: { label: '规则更好', choice: 'rule_better', cls: 'btn-outline' },
+  summary_same: { label: '差不多', choice: 'same', cls: 'btn-outline' },
+  summary_fact: { label: '有事实错误', choice: 'factual_error', cls: 'btn-danger' }
+};
+var AI_COMPARE_CHOICE_LABELS = {
+  ai_better: '已评：AI 更好', rule_better: '已评：规则更好',
+  same: '已评：差不多', factual_error: '已评：有事实错误'
+};
+
+function loadAICompare() {
+  return api('GET', '/api/config/ai_compare').then(function(r) {
+    if (r.ok) { _aiCompare = r; renderAICompare(); }
+  }).catch(function() { toast('读取AI对比数据失败', 'error'); });
+}
+
+function _compareStat(num, label) {
+  return '<div class="compare-stat"><div class="num">' + escHtml(String(num)) +
+    '</div><div class="lbl">' + escHtml(label) + '</div></div>';
+}
+
+function renderAICompare() {
+  var data = _aiCompare || {};
+  var stats = data.stats || {};
+  var usage = data.usage || {};
+  var statsEl = document.getElementById('compareStats');
+  if (statsEl) {
+    var win = Number(stats.ai_win_rate || 0) * 100;
+    var factRate = Number(stats.factual_error_rate || 0) * 100;
+    statsEl.innerHTML = [
+      _compareStat(stats.candidates || 0, '可对比条目'),
+      _compareStat((stats.rated || 0) + ' / ' + (stats.candidates || 0), '本页已评 / 总数'),
+      _compareStat(stats.total || 0, '累计评价'),
+      _compareStat(win.toFixed(0) + '%', 'AI 胜率（累计）'),
+      _compareStat((stats.factual_error || 0) + '（' + factRate.toFixed(0) + '%）', '事实错误（累计）'),
+      _compareStat(stats.same || 0, '累计差不多'),
+      _compareStat('¥' + Number(usage.cost_yuan || 0).toFixed(2), '今日 AI 成本')
+    ].join('');
+  }
+  var countEl = document.getElementById('compareCount');
+  if (countEl) {
+    countEl.textContent = (data.count || 0) + ' 条可对比；' +
+      '影子 ' + (stats.shadow_mode || 0) + '，生效 ' + (stats.on_mode || 0);
+  }
+
+  var host = document.getElementById('compareList');
+  if (!host) return;
+  var filter = (document.getElementById('compareFilter') || {}).value || 'all';
+  var all = data.items || [];
+  var rows = all.filter(function(x) {
+    var fb = x.feedback || null;
+    if (filter === 'unrated') return !fb;
+    if (filter === 'rated') return !!fb;
+    if (filter === 'factual_error') return !!(fb && fb.choice === 'factual_error');
+    return true;
+  });
+  if (!all.length) {
+    host.innerHTML = '<div class="card"><div class="card-desc" style="margin:0">' +
+      '暂无可对比条目。请先填写 DeepSeek Key，在「🤖 AI 辅助」把「摘要重写」设为影子（或生效），' +
+      '然后运行一次管道；AI 会为当天新增与待复核条目生成对比稿。</div></div>';
+    return;
+  }
+  if (!rows.length) {
+    host.innerHTML = '<div class="text-muted">当前筛选下没有条目。</div>';
+    return;
+  }
+  host.innerHTML = rows.map(renderCompareCard).join('');
+}
+
+function renderCompareCard(x) {
+  var title = escHtml(x.title || '(无标题)');
+  var link = x.url ? '<a href="' + escAttr(x.url) + '" target="_blank" rel="noopener noreferrer">' + title + '</a>' : title;
+  var meta = [x.source_name, x.category, '评分 ' + (x.confidence_score || 0),
+    x.mode === 'on' ? 'AI 已生效' : '影子模式'];
+  if (x.ai_confidence !== undefined && x.ai_confidence !== null) {
+    meta.push('AI置信度 ' + Number(x.ai_confidence || 0).toFixed(2));
+  }
+  var evidence = (x.evidence && x.evidence.length)
+    ? x.evidence.map(function(q){ return '“' + escHtml(q) + '”'; }).join('<br>')
+    : '<span class="text-muted">未提供证据句</span>';
+  var fb = x.feedback || null;
+  var feedbackLabel = fb && AI_COMPARE_CHOICE_LABELS[fb.choice]
+    ? AI_COMPARE_CHOICE_LABELS[fb.choice] : '未评价';
+  var actions = Object.keys(AI_COMPARE_ACTIONS).map(function(action) {
+    var cfg = AI_COMPARE_ACTIONS[action];
+    var selected = fb && fb.choice === cfg.choice ? ' selected' : '';
+    return '<button class="btn ' + cfg.cls + ' btn-sm' + selected + '"' +
+      ' onclick="aiCompareFeedback(\'' + escAttr(x.item_id) + '\',\'' + action + '\')">' +
+      escHtml(cfg.label) + '</button>';
+  }).join('');
+  return '<div class="review-card">' +
+    '<h4>' + link + '</h4>' +
+    '<div class="review-meta">' + meta.map(function(m){ return '<span>' + escHtml(m) + '</span>'; }).join('') + '</div>' +
+    '<div class="compare-grid">' +
+      '<div class="compare-panel"><h5>规则摘要</h5><div class="txt">' + escHtml(x.rule_summary || '') + '</div></div>' +
+      '<div class="compare-panel"><h5>AI 摘要</h5><div class="txt">' + escHtml(x.ai_summary || '') + '</div></div>' +
+    '</div>' +
+    '<div class="compare-evidence"><b>AI 证据句：</b><br>' + evidence + '</div>' +
+    (x.article_excerpt ? '<details style="margin-top:7px"><summary style="cursor:pointer;font-size:11px;color:var(--text-muted)">查看原文片段</summary><div class="review-box">' + escHtml(x.article_excerpt) + '</div></details>' : '') +
+    '<div class="compare-actions">' + actions +
+      '<span class="feedback-label">' + escHtml(feedbackLabel) + '</span></div>' +
+    '</div>';
+}
+
+function aiCompareFeedback(itemId, action) {
+  var cfg = AI_COMPARE_ACTIONS[action];
+  if (!cfg) return;
+  api('POST', '/api/config/ai_feedback', { item_id: itemId, action: action }).then(function(r) {
+    if (r.ok) {
+      toast('已记录：' + cfg.label, 'success');
+      loadAICompare();
+    } else {
+      toast(r.error || '记录失败', 'error');
+    }
+  }).catch(function() { toast('记录请求失败', 'error'); });
+}
+
 function loadAIReview() {
   api('GET', '/api/config/ai_review').then(function(r) {
     if (r.ok) { _aiReview = r.items || []; renderAIReview(); }
@@ -1286,6 +1439,7 @@ function loadAll() {
     loadTranslationStatus();
     loadCredentials();
     loadAIStatus();
+    loadAICompare();
     loadAIReview();
   }).catch(function(e) {
     toast('无法加载配置，请确认 config_server.py 已启动', 'error');

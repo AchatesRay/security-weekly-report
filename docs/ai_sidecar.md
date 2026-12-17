@@ -99,6 +99,13 @@ AI 只读写自己的字段；评分、收录阈值、分类正本、抓取/解�
 3. 六项任务上次的调用/生效/失败数；
 4. 最近错误（鉴权、429、JSON 解析失败、预算耗尽）。
 
+后台「🧪 效果对比」：
+
+- 左规则摘要、右 AI 摘要并排看，附证据句与正文片段；影子期看 `ai_summary_shadow`，生效后看 `ai_summary`；
+- 逐条选「AI 更好 / 规则更好 / 差不多 / 有事实错误」，写入 `data/state/ai_feedback.jsonl`；
+- 顶部统计给出 AI 胜率（AI 更好 ÷ 有明确胜负的条目）与事实错误率（按条目最新一次评价计）；
+- 建议影子期积累 30–50 条再决定是否切换 `tasks.summary`，事实错误优先于胜率。
+
 后台「待复核」：
 
 - 「建议丢弃」排在前面，优先人工确认是否误杀；
@@ -120,7 +127,7 @@ AI 关闭后，报告内容必须与改造前一致：同一份 `classified_item
 ## 8 回归命令
 
 ```powershell
-python -m unittest tests.test_ai_infra tests.test_ai_backend tests.test_credentials -v
+python -m unittest tests.test_ai_infra tests.test_ai_backend tests.test_credentials tests.test_ai_compare -v
 python -m unittest tests.test_report_diff tests.test_display_quotas -v
 python -m py_compile (git ls-files '*.py')
 ```

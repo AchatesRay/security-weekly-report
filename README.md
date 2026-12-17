@@ -200,6 +200,16 @@ AI 不是第 10 步：它在第 6 步「评分分类」之后、第 7 步「摘�
 
 **启用方式**：在后台「🔑 接口与密钥」页填写 DeepSeek API Key 与 API 地址（也可写 `.env`），在「AI 辅助」页把 `ai.enabled` 改为 `true`，先保持 `shadow_mode=true` 跑样本；**密钥只写 `config/secrets.json`（后台页面负责写入）或 `.env`，绝不写进 `settings.json`**。后台保存的密钥优先于 `.env` 同名变量。
 
+### 效果对比（后台「🧪 效果对比」）
+
+用来回答「AI 摘要到底比规则摘要好吗」：页面从 `data/classified_items.json` 取出可对比条目，把**规则摘要**和 **AI 摘要**并排显示，附原文证据句与可展开的正文片段，由人工逐条打分。
+
+- **两种模式都覆盖**：影子模式读取 `ai_summary_shadow.summary`（规则侧取 `ai_summary` 或 `summary`）；生效模式读取 `ai_summary`，规则侧取 `ai_summary_extractive`。两边相同或缺失的条目不展示。
+- **四档评价**：AI 更好 / 规则更好 / 差不多 / 有事实错误。评价写入 `data/state/ai_feedback.jsonl`（`task: summary_compare`，可选 `edition`），只追加不改写；同一篇改选按**最新一次**计入统计。
+- **统计口径**：AI 胜率 = AI 更好 ÷（AI 更好 + 规则更好）；事实错误率 = 有事实错误 ÷ 已评价条目数；另显示可对比条目、已评/未评、影子/生效条目数与今日 AI 用量。筛选支持「只看未评价 / 只看已评价 / 只看有事实错误」。
+- **接口**：`GET /api/config/ai_compare` 只读组装对比数据；评分复用 `POST /api/config/ai_feedback`（action 为 `summary_ai` / `summary_rule` / `summary_same` / `summary_fact`）。两个接口都只在管理后台开放，公网 8093 的 `public_only` 路由会拦截。
+- **用法建议**：影子期先积累 30–50 条评价，重点看「有事实错误」；AI 胜率稳定高于 50% 且事实错误为 0 后，再把 `tasks.summary` 从 `shadow` 切到 `on`，切后继续用同一页对比生效结果。
+
 ### 评分机制
 
 评分引擎 `scorer.py` 采用「词级加权 + 位置加成 + 分类梯度」模型：
