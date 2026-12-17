@@ -111,12 +111,21 @@ def _summary_limits(category: str) -> tuple[int, int]:
     return int(cfg.get("min_chars") or 80), max_chars
 
 
-def _summary_target(item: dict) -> tuple[int, int]:
-    """AI 摘要目标长度：比抽取式短一些，政策/产业类更短。"""
+def _summary_target(item: dict, cfg: dict | None = None) -> tuple[int, int]:
+    """AI 摘要目标长度：比抽取式短一些，政策/产业类更短。
+
+    上限与抽取式摘要对齐：120–500 字（政策/产业类 100–400）。
+    2026-12-17 实测 DeepSeek 输出普遍比提示词目标长 20–35%，280 字上限
+    把 43/53 条合法摘要判成失败；放宽后仍有 348/360/383/465 字被误杀，
+    故普通类直接对齐 500 字上限，政策/产业类保留 400 字上限。
+    """
+    thresholds = (cfg or {}).get("thresholds") or {}
+    min_chars = int(thresholds.get("summary_min_chars") or 120)
+    max_chars = int(thresholds.get("summary_max_chars") or 500)
     _, configured = _summary_limits(item.get("category", ""))
     if configured <= 300:
-        return 100, 220
-    return 120, 280
+        return 100, min(max_chars, 400)
+    return min_chars, max_chars
 
 
 def _error_row(item: dict, task: str, exc: Exception) -> dict:
@@ -145,7 +154,7 @@ def _summary_one(item: dict, cfg: dict) -> dict:
     source = _body_text(item)
     if len(source) < 300:
         raise ValueError("正文不足 300 字")
-    min_chars, max_chars = _summary_target(item)
+    min_chars, max_chars = _summary_target(item, cfg)
     payload = {
         "title": item.get("title", ""),
         "source": item.get("source_name", ""),

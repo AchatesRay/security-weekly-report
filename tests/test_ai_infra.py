@@ -199,5 +199,15 @@ class SummaryTaskTest(unittest.TestCase):
         self.assertEqual(stats["applied"], 1)
 
 
+class SummaryTargetTest(unittest.TestCase):
+    def test_summary_target_uses_ai_thresholds(self):
+        cfg = {"thresholds": {"summary_min_chars": 120,
+                             "summary_max_chars": 500}}
+        normal = {"category": "② 威胁情报与攻防对抗"}
+        short = {"category": "④ 政策法规与标准框架"}
+        self.assertEqual(tasks._summary_target(normal, cfg), (120, 500))
+        self.assertEqual(tasks._summary_target(short, cfg), (100, 400))
+
+
 if __name__ == "__main__":
     unittest.main()
