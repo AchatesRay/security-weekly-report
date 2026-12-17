@@ -8,6 +8,10 @@ sources:
   url: https://aihot.virxact.com/feed
   type: rss
   language: zh
+  # 聚合站的文章页把「精选 / AI 评分 / AI 导读 / 推荐理由 / 正文 · AI 翻译 /
+  # 来源与标签」和正文包在同一个 <article> 里；不指定正文层时整块被当正文抓回。
+  # 只取正文排版容器 div.prose，外壳与顶部说明不再进入正文。
+  content_selector: "article .prose"
   enabled: true
 - name: AWS Security Blog
   group: 安全厂商
