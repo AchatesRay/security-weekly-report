@@ -121,5 +121,37 @@
   },
   "output": {
     "precompress": false
+  },
+  "ai": {
+    "enabled": false,
+    "provider": "deepseek",
+    "model": "deepseek-flash",
+    "base_url": "https://api.deepseek.com",
+    "thinking": false,
+    "temperature": 0.2,
+    "timeout": 60,
+    "concurrency": 6,
+    "max_retries": 2,
+    "daily_budget_yuan": 3.0,
+    "max_input_chars": 8000,
+    "cache_ttl_days": 30,
+    "shadow_mode": true,
+    "tasks": {
+      "summary": "shadow",
+      "digest": "shadow",
+      "review": "shadow",
+      "category": "shadow",
+      "quality": "shadow",
+      "dedup": "shadow"
+    },
+    "thresholds": {
+      "review_min": 50,
+      "review_max": 85,
+      "summary_min_chars": 120,
+      "summary_max_chars": 280,
+      "quality_mark_below": 70,
+      "dedup_auto_merge": 0.9,
+      "dedup_max_pairs": 150
+    }
   }
 }

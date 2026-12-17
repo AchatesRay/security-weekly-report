@@ -43,6 +43,15 @@ STATE_DIR = DATA_DIR / "state"
 TRANSLATE_CACHE_PATH = STATE_DIR / "translate_cache.json"
 PIPELINE_LOCK_PATH = STATE_DIR / "pipeline.lock"
 
+# AI 增强段的跨轮状态（同样不在 INTERMEDIATE_FILES 里）：
+# 结果缓存、当日用量、审计流水、人工反馈与最近一次运行状态。
+AI_CACHE_PATH = STATE_DIR / "ai_cache.json"
+AI_USAGE_PATH = STATE_DIR / "ai_usage.json"
+AI_AUDIT_PATH = STATE_DIR / "ai_audit.jsonl"
+AI_FEEDBACK_PATH = STATE_DIR / "ai_feedback.jsonl"
+AI_STATUS_PATH = STATE_DIR / "ai_status.json"
+AI_DIR = STATE_DIR / "ai"
+
 
 class PipelineLockedError(RuntimeError):
     """已有管道进程持有运行锁时抛出。"""

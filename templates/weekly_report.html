@@ -156,6 +156,23 @@ svg{display:block}
   100%{box-shadow:0 0 0 0 rgba(var(--accent-rgb),0)}
 }
 
+
+/* ── AI 今日要点（可整块隐藏） ─────────────────────────── */
+.digest{flex:0 0 auto;padding:13px var(--pad) 12px;border-bottom:1px solid var(--line);background:linear-gradient(180deg,rgba(var(--accent-rgb),.045),transparent)}
+.digest-head{display:flex;align-items:baseline;gap:12px;flex-wrap:wrap;margin-bottom:7px}
+.digest-kicker{font-size:9px;letter-spacing:.16em;color:var(--accent);font-weight:600;white-space:nowrap}
+.digest h2{font-family:var(--font-display);font-size:17px;line-height:1.35;font-weight:600;letter-spacing:-.01em}
+.digest-list{list-style:none;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px 26px;margin:0;padding:0;counter-reset:digest}
+.digest-list li{position:relative;padding-left:20px;font-size:12px;line-height:1.62;color:var(--ink-2);counter-increment:digest}
+.digest-list li::before{content:counter(digest,decimal-leading-zero);position:absolute;left:0;top:1px;font-size:9px;font-weight:600;color:var(--faint);font-variant-numeric:tabular-nums}
+.digest-trend{margin-top:7px;padding-top:7px;border-top:1px dashed var(--line);font-size:11.5px;line-height:1.7;color:var(--muted)}
+.digest-watch{margin-top:3px;font-size:10.5px;line-height:1.6;color:var(--faint)}
+@media(max-width:820px){
+  .digest{padding:11px 20px 10px}
+  .digest-list{grid-template-columns:1fr;gap:3px}
+  .digest h2{font-size:15px}
+}
+
 /* ── 工作区：左列表 + 右常驻详情 ──────────────────────── */
 .workspace{flex:1 1 auto;min-height:0;display:flex;background:var(--paper)}
 .list-pane{
@@ -557,6 +574,18 @@ html.reader-open,body.reader-open{overflow:hidden}
 
 {% if translation_warning %}
 <div class="notice-bar" role="status">{{ translation_warning }}</div>
+{% endif %}
+
+
+{% if digest %}
+<section class="digest" aria-label="今日要点">
+  <div class="digest-head"><span class="digest-kicker">AI 今日要点</span><h2>{{ digest.headline }}</h2></div>
+  <ol class="digest-list">
+    {% for b in digest.bullets %}<li>{{ b.text }}</li>{% endfor %}
+  </ol>
+  {% if digest.trend %}<p class="digest-trend">{{ digest.trend }}</p>{% endif %}
+  {% if digest.watchlist %}<p class="digest-watch">继续观察：{{ digest.watchlist|join(' · ') }}</p>{% endif %}
+</section>
 {% endif %}
 
 <div class="workspace" id="workspace">
@@ -1240,7 +1269,7 @@ BRIEF.items = _allItems;
     var kind = '';
     if (item.ai) {
       ledeText = item.ai;
-      kind = item.kind === 'fallback' ? '原文节选' : '自动提炼';
+      kind = item.kind === 'ai_rewrite' ? 'AI 提炼' : (item.kind === 'fallback' ? '原文节选' : '自动提炼');
     } else if (item.ft === false) {
       ledeClass += ' na';
       ledeText = '未获取到原文，暂无摘要。';

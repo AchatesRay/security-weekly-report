@@ -530,6 +530,17 @@ def process(items: list[dict]) -> list[dict]:
     print(f"[SUMMARY] 摘要生成完成: {total - kinds[KIND_EMPTY]}/{total} 条生成了摘要"
           f"（自动提炼 {kinds[KIND_EXTRACTIVE]}，原文节选 {kinds[KIND_FALLBACK]}，"
           f"无摘要 {kinds[KIND_EMPTY]}）")
+
+    # AI 摘要重写：只改当天新增 + 待复核；失败保留上面的抽取式摘要。
+    try:
+        from ..ai.tasks import rewrite_summaries
+        ai_stats = rewrite_summaries(items)
+        if ai_stats.get("mode") != "off":
+            print(f"[AI-SUMMARY] 候选 {ai_stats.get('candidates', 0)} 条，"
+                  f"生效 {ai_stats.get('applied', 0)}，影子 {ai_stats.get('shadow', 0)}，"
+                  f"失败 {ai_stats.get('failed', 0)}")
+    except Exception as e:  # noqa: BLE001 — AI 失败不能影响摘要步骤
+        print(f"[AI-SUMMARY] 已回退抽取式摘要：{type(e).__name__}: {e}")
     return items
 
 

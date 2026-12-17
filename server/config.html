@@ -58,6 +58,17 @@ body::before {
 .form-group input:focus, .form-group select:focus, .form-group textarea:focus { border-color:var(--accent); box-shadow:0 0 0 2px var(--accent-soft); }
 .form-group textarea { resize:vertical; min-height:80px; font-family:monospace; font-size:12px; }
 .form-group input[type="password"] { letter-spacing:3px; }
+.cred-row { margin-bottom:14px; }
+.cred-head { display:flex; align-items:center; gap:8px; margin-bottom:5px; }
+.cred-head label { font-size:11px; font-weight:600; color:var(--text-secondary); letter-spacing:.3px; }
+.cred-line { display:flex; gap:8px; align-items:center; }
+.cred-line input { flex:1; min-width:0; padding:7px 10px; border:1px solid var(--border); border-radius:var(--radius); font-family:"Microsoft YaHei","微软雅黑",sans-serif; font-size:13px; color:var(--text); background:var(--surface); outline:none; }
+.cred-line input:focus { border-color:var(--accent); box-shadow:0 0 0 2px var(--accent-soft); }
+.cred-line input[type="password"] { letter-spacing:3px; }
+.cred-section { font-size:12px; font-weight:700; color:var(--text-secondary); margin:16px 0 8px; padding-top:12px; border-top:1px dashed var(--border-light); }
+.cred-section:first-of-type { margin-top:0; padding-top:0; border-top:none; }
+.status-badge.warn { background:#fef3c7; color:#b45309; }
+.status-badge.warn::before { background:#d97706; }
 
 /* Buttons */
 .btn { display:inline-flex; align-items:center; gap:6px; padding:7px 16px; border:none; border-radius:var(--radius); font-family:"Microsoft YaHei","微软雅黑",sans-serif; font-size:13px; font-weight:500; cursor:pointer; transition:background .12s,opacity .12s; }
@@ -179,6 +190,19 @@ td .btn-icon:hover { color:var(--danger); background:var(--danger-soft); }
 .mt { margin-top:12px; }
 .mb { margin-bottom:12px; }
 .text-muted { color:var(--text-muted); font-size:12px; }
+
+/* ── AI 后台 ─────────────────────────────────────────── */
+.ai-task-select { padding:5px 8px;border:1px solid var(--border);border-radius:var(--radius);font-size:12px;background:var(--surface) }
+.review-card { background:var(--surface);border:1px solid var(--border-light);border-radius:var(--radius);padding:12px 14px;margin-bottom:10px }
+.review-card h4 { font-size:13px;line-height:1.5;margin:0 0 4px;font-weight:600 }
+.review-meta { font-size:11px;color:var(--text-muted);display:flex;gap:12px;flex-wrap:wrap;margin-bottom:6px }
+.review-box { font-size:12px;line-height:1.65;color:var(--text);background:var(--bg);border-radius:6px;padding:7px 9px;margin-top:6px }
+.review-box b { color:var(--accent) }
+.review-actions { display:flex;gap:8px;margin-top:8px;flex-wrap:wrap }
+.verdict-exclude { color:#e5484d;font-weight:600 }
+.verdict-include { color:#2f9e44;font-weight:600 }
+.verdict-uncertain { color:#f08c00;font-weight:600 }
+
 </style>
 </head>
 <body>
@@ -194,6 +218,9 @@ td .btn-icon:hover { color:var(--danger); background:var(--danger-soft); }
       <div class="nav-item active" data-tab="sources"><span class="nav-icon">📡</span> 信源管理</div>
       <div class="nav-item" data-tab="dedup"><span class="nav-icon">🔗</span> 去重策略</div>
       <div class="nav-item" data-tab="translate"><span class="nav-icon">🌐</span> 翻译配置</div>
+      <div class="nav-item" data-tab="credentials"><span class="nav-icon">🔑</span> 接口与密钥</div>
+      <div class="nav-item" data-tab="ai"><span class="nav-icon">🤖</span> AI 辅助</div>
+      <div class="nav-item" data-tab="review"><span class="nav-icon">🧐</span> 待复核</div>
       <div class="nav-item" data-tab="pipeline"><span class="nav-icon">⚡</span> 管道控制</div>
     </nav>
   </aside>
@@ -292,6 +319,172 @@ td .btn-icon:hover { color:var(--danger); background:var(--danger-soft); }
       <button class="btn btn-primary" onclick="saveSettings()">保存翻译配置</button>
     </div>
 
+    <!-- Tab: 接口与密钥 -->
+    <div class="tab-content" id="tab-credentials">
+      <div class="page-title">🔑 接口与密钥</div>
+      <div class="page-desc">统一填写翻译、AI 与可选 API 的密钥；密钥写入本机 <code>config/secrets.json</code>，API 地址写入 <code>settings.json</code>，页面不会回显明文</div>
+
+      <div class="card">
+        <div class="flex gap mb" style="align-items:center;flex-wrap:wrap">
+          <span class="status-badge" id="credentialFileBadge">读取中…</span>
+          <span class="text-muted" id="credentialFileHint" style="font-size:12px"></span>
+          <button class="btn btn-outline btn-sm" onclick="importEnvCredentials()" id="importEnvBtn" style="margin-left:auto">从 .env 导入已有密钥</button>
+          <label class="text-muted" style="font-size:12px;display:flex;align-items:center;gap:5px;cursor:pointer">
+            <input type="checkbox" id="credShowPlain" onchange="toggleCredentialVisibility(this.checked)"> 显示新输入
+          </label>
+        </div>
+        <div class="card-desc">
+          留空表示保持原值；密钥只写入本机文件，不会出现在报告或公开接口里。
+          「清除」只删后台保存的值；若 <code>.env</code> 里仍有同名变量，运行时会回退使用。
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-title">🤖 AI（DeepSeek）</div>
+        <div class="form-group" style="margin-bottom:14px">
+          <label>API 地址</label>
+          <input type="text" id="credAiBaseUrl" placeholder="https://api.deepseek.com" autocomplete="off">
+        </div>
+        <div class="cred-row">
+          <div class="cred-head"><label>API Key</label><span class="status-badge" id="credStatus_deepseek_api_key">读取中…</span></div>
+          <div class="cred-line">
+            <input type="password" id="cred_deepseek_api_key" placeholder="未配置，请填写" autocomplete="new-password" spellcheck="false">
+            <button class="btn btn-outline btn-sm" onclick="clearCredential('deepseek_api_key','DeepSeek API Key')">清除</button>
+          </div>
+        </div>
+        <div class="flex gap" style="align-items:center;flex-wrap:wrap">
+          <button class="btn btn-outline btn-sm" onclick="testAI('credTestBtn')" id="credTestBtn">测试 DeepSeek 连接</button>
+          <span class="text-muted" style="font-size:12px">先保存密钥再测试；会真实调用一次模型（约几十 token）</span>
+        </div>
+        <div class="card-desc" style="margin:10px 0 0">AI 开关、模型与六项任务模式在「🤖 AI 辅助」页设置。</div>
+      </div>
+
+      <div class="card">
+        <div class="card-title">🌐 翻译服务</div>
+        <div class="flex gap mb" style="align-items:center;flex-wrap:wrap">
+          <span class="text-muted" style="font-size:12px">当前渠道</span>
+          <span class="status-badge on" id="credTranslateProviderBadge">读取中…</span>
+          <button class="btn btn-outline btn-sm" onclick="switchTab('translate')">切换渠道</button>
+        </div>
+        <div class="cred-section">百度翻译</div>
+        <div class="cred-row">
+          <div class="cred-head"><label>APPID</label><span class="status-badge" id="credStatus_baidu_appid">读取中…</span></div>
+          <div class="cred-line">
+            <input type="password" id="cred_baidu_appid" placeholder="未配置，请填写" autocomplete="new-password" spellcheck="false">
+            <button class="btn btn-outline btn-sm" onclick="clearCredential('baidu_appid','百度翻译 APPID')">清除</button>
+          </div>
+        </div>
+        <div class="cred-row">
+          <div class="cred-head"><label>密钥</label><span class="status-badge" id="credStatus_baidu_key">读取中…</span></div>
+          <div class="cred-line">
+            <input type="password" id="cred_baidu_key" placeholder="未配置，请填写" autocomplete="new-password" spellcheck="false">
+            <button class="btn btn-outline btn-sm" onclick="clearCredential('baidu_key','百度翻译密钥')">清除</button>
+          </div>
+        </div>
+        <div class="cred-section">腾讯云 TMT</div>
+        <div class="cred-row">
+          <div class="cred-head"><label>SecretId</label><span class="status-badge" id="credStatus_tmt_secret_id">读取中…</span></div>
+          <div class="cred-line">
+            <input type="password" id="cred_tmt_secret_id" placeholder="未配置，请填写" autocomplete="new-password" spellcheck="false">
+            <button class="btn btn-outline btn-sm" onclick="clearCredential('tmt_secret_id','腾讯云 SecretId')">清除</button>
+          </div>
+        </div>
+        <div class="cred-row">
+          <div class="cred-head"><label>SecretKey</label><span class="status-badge" id="credStatus_tmt_secret_key">读取中…</span></div>
+          <div class="cred-line">
+            <input type="password" id="cred_tmt_secret_key" placeholder="未配置，请填写" autocomplete="new-password" spellcheck="false">
+            <button class="btn btn-outline btn-sm" onclick="clearCredential('tmt_secret_key','腾讯云 SecretKey')">清除</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-title">🧪 可选 API（提升频率限制）</div>
+        <div class="cred-row">
+          <div class="cred-head"><label>Semantic Scholar API Key</label><span class="status-badge" id="credStatus_scholar_api_key">读取中…</span></div>
+          <div class="cred-line">
+            <input type="password" id="cred_scholar_api_key" placeholder="未配置，可留空" autocomplete="new-password" spellcheck="false">
+            <button class="btn btn-outline btn-sm" onclick="clearCredential('scholar_api_key','Semantic Scholar API Key')">清除</button>
+          </div>
+        </div>
+        <div class="cred-row">
+          <div class="cred-head"><label>GitHub Token</label><span class="status-badge" id="credStatus_github_token">读取中…</span></div>
+          <div class="cred-line">
+            <input type="password" id="cred_github_token" placeholder="未配置，可留空" autocomplete="new-password" spellcheck="false">
+            <button class="btn btn-outline btn-sm" onclick="clearCredential('github_token','GitHub Token')">清除</button>
+          </div>
+        </div>
+        <div class="card-desc" style="margin-bottom:0">不填也能正常抓取，只是 GitHub / Semantic Scholar 的接口频率限制更严。</div>
+      </div>
+
+      <div class="flex gap" style="align-items:center">
+        <button class="btn btn-primary" onclick="saveCredentials()">保存接口与密钥</button>
+        <button class="btn btn-outline" onclick="loadCredentials()">重新读取状态</button>
+        <span class="text-muted" id="credLastSaved" style="font-size:12px"></span>
+      </div>
+    </div>
+
+    <!-- Tab: AI 辅助 -->
+    <div class="tab-content" id="tab-ai">
+      <div class="page-title">🤖 AI 辅助</div>
+      <div class="page-desc">控制六项 AI 能力的开关与影子模式；API 地址与密钥在「🔑 接口与密钥」页统一填写</div>
+      <div class="card">
+        <div class="flex gap mb" style="align-items:center;flex-wrap:wrap">
+          <span class="status-badge" id="aiStateBadge">读取中…</span>
+          <span class="text-muted" id="aiKeyState" style="font-size:12px"></span>
+          <button class="btn btn-outline btn-sm" onclick="switchTab('credentials')" style="margin-left:auto">填写接口与密钥</button>
+          <button class="btn btn-outline btn-sm" onclick="testAI()" id="aiTestBtn">测试连接</button>
+        </div>
+        <div class="form-row">
+          <div class="form-group" style="max-width:130px">
+            <label>总开关</label>
+            <select id="aiEnabled"><option value="false">关闭</option><option value="true">启用</option></select>
+          </div>
+          <div class="form-group" style="max-width:190px">
+            <label>模型</label>
+            <input type="text" id="aiModel" placeholder="deepseek-flash">
+          </div>
+          <div class="form-group" style="max-width:130px">
+            <label>日预算（元）</label>
+            <input type="number" id="aiBudget" min="0.1" max="100" step="0.1" value="3">
+          </div>
+          <div class="form-group" style="max-width:150px">
+            <label>全局影子</label>
+            <select id="aiShadow"><option value="true">开（只记录）</option><option value="false">关（允许生效）</option></select>
+          </div>
+        </div>
+        <div class="card-desc" id="aiUsage">今日用量读取中…</div>
+      </div>
+      <div class="card">
+        <div class="card-title">任务模式</div>
+        <div class="card-desc">影子模式只写候选字段、不改报告；生效后六项任务可单独切回关闭。</div>
+        <table style="width:100%;font-size:13px">
+          <thead><tr><th style="text-align:left">任务</th><th style="text-align:left">模式</th><th style="text-align:left">上次运行</th></tr></thead>
+          <tbody id="aiTaskBody"></tbody>
+        </table>
+      </div>
+      <button class="btn btn-primary" onclick="saveAISettings()">保存 AI 配置</button>
+      <div class="text-muted" style="margin-top:8px">保存后下次运行管道生效；测试连接会真实调用一次模型（约几十 token）。</div>
+    </div>
+
+    <!-- Tab: 待复核 -->
+    <div class="tab-content" id="tab-review">
+      <div class="page-title">🧐 待复核 / AI 辅助队列</div>
+      <div class="page-desc">AI 只给建议，不自动改收录结论；人工采纳/忽略会记入反馈流水</div>
+      <div class="flex gap mb" style="align-items:center">
+        <select id="reviewFilter" onchange="renderAIReview()" style="padding:6px 10px;border:1px solid var(--border);border-radius:var(--radius)">
+          <option value="all">全部 AI 意见</option>
+          <option value="exclude">建议丢弃</option>
+          <option value="include">建议收录</option>
+          <option value="quality">正文质检</option>
+          <option value="dedup">去重</option>
+        </select>
+        <button class="btn btn-outline btn-sm" onclick="loadAIReview()">刷新</button>
+        <span class="text-muted" id="reviewCount" style="font-size:12px"></span>
+      </div>
+      <div id="reviewList"><div class="text-muted">点击「刷新」加载 AI 意见</div></div>
+    </div>
+
     <!-- Tab: 管道控制 -->
     <div class="tab-content" id="tab-pipeline">
       <div class="page-title">⚡ 管道控制</div>
@@ -326,7 +519,8 @@ var _sourceStatus = {};
 var _sourceHealth = {};
 var _sourceYield = {};
 var _yieldWindow = 14;
-var _settings = { dedup: {}, translate: {} };
+var _settings = { dedup: {}, translate: {}, ai: {} };
+var _credentials = null;
 var _catNames = ['① AI/LLM 安全','② 威胁情报与攻防对抗','③ 漏洞态势与供应链安全','④ 政策法规与标准框架','⑤ 产业动态与技术趋势','⑥ 数据安全与隐私保护','⑦ 产业与商业动态'];
 // 通过 Caddy 的 /admin/* 访问时，接口也走同一前缀；本机直连时前缀为空。
 var API_PREFIX = (window.location.pathname === '/admin' || window.location.pathname.indexOf('/admin/') === 0) ? '/admin' : '';
@@ -360,13 +554,20 @@ function api(method, path, body) {
 }
 
 // -- Tab switching --
-document.querySelectorAll('.nav-item').forEach(function(el) {
-  el.addEventListener('click', function() {
-    document.querySelectorAll('.nav-item').forEach(function(n){ n.classList.remove('active'); });
-    document.querySelectorAll('.tab-content').forEach(function(t){ t.classList.remove('active'); });
-    el.classList.add('active');
-    document.getElementById('tab-' + el.dataset.tab).classList.add('active');
+function switchTab(name) {
+  document.querySelectorAll('.nav-item').forEach(function(n){
+    n.classList.toggle('active', n.dataset.tab === name);
   });
+  document.querySelectorAll('.tab-content').forEach(function(t){ t.classList.remove('active'); });
+  var tab = document.getElementById('tab-' + name);
+  if (tab) tab.classList.add('active');
+  if (name === 'ai') loadAIStatus();
+  if (name === 'review') loadAIReview();
+  if (name === 'credentials') loadCredentials();
+}
+
+document.querySelectorAll('.nav-item').forEach(function(el) {
+  el.addEventListener('click', function() { switchTab(el.dataset.tab); });
 });
 
 // -- Sources --
@@ -653,9 +854,10 @@ function renderTranslateProvider(value) {
   }
   var hint = document.getElementById('translateKeyHint');
   if (hint) {
-    hint.innerHTML = p === 'tencent'
-      ? '密钥<b>不在此处填写</b>：腾讯云密钥从环境变量 <code>TMT_SECRET_ID</code> / <code>TMT_SECRET_KEY</code>（兼容旧名 <code>TENCENT_SECRET_ID</code> / <code>TENCENT_SECRET_KEY</code>）或 <code>config/secrets.json</code> 读取。'
-      : '密钥<b>不在此处填写</b>：百度翻译密钥从环境变量 <code>BAIDU_APPID</code> / <code>BAIDU_KEY</code> 或 <code>config/secrets.json</code> 读取。';
+    hint.innerHTML = (p === 'tencent'
+      ? '腾讯云密钥在 <b>🔑 接口与密钥</b> 页填写（SecretId / SecretKey）。'
+      : '百度翻译密钥在 <b>🔑 接口与密钥</b> 页填写（APPID / 密钥）。')
+      + ' 后台保存的密钥优先于 .env 同名变量。';
   }
 }
 
@@ -719,6 +921,138 @@ function saveSettings() {
   });
 }
 
+// -- 接口与密钥 --
+var CREDENTIAL_FIELDS = ['deepseek_api_key','baidu_appid','baidu_key',
+  'tmt_secret_id','tmt_secret_key','scholar_api_key','github_token'];
+
+function _credentialSourceText(meta) {
+  if (!meta || !meta.configured) return { text: '未配置', cls: 'off' };
+  if (meta.source === 'both') return { text: '已保存（后台优先）', cls: 'on' };
+  if (meta.source === 'secrets') return { text: '已保存到后台', cls: 'on' };
+  return { text: '仅环境变量', cls: 'warn' };
+}
+
+function renderCredentials() {
+  var data = _credentials || {};
+  var fields = data.fields || {};
+
+  var fileBadge = document.getElementById('credentialFileBadge');
+  var fileHint = document.getElementById('credentialFileHint');
+  if (fileBadge) {
+    fileBadge.className = 'status-badge ' + (data.file_error ? 'off' : 'on');
+    fileBadge.textContent = data.file_error ? '密钥文件异常' : '密钥文件可用';
+  }
+  if (fileHint) {
+    fileHint.textContent = data.file_error || ('保存位置：' + (data.storage || 'config/secrets.json') + '（不入库）');
+  }
+
+  CREDENTIAL_FIELDS.forEach(function(id) {
+    var meta = fields[id] || {};
+    var badge = document.getElementById('credStatus_' + id);
+    var input = document.getElementById('cred_' + id);
+    var state = _credentialSourceText(meta);
+    if (badge) {
+      badge.className = 'status-badge ' + state.cls;
+      badge.textContent = state.text;
+    }
+    if (input) {
+      input.placeholder = meta.configured ? '已配置，留空不修改' : '未配置，请填写';
+    }
+  });
+
+  var baseInput = document.getElementById('credAiBaseUrl');
+  if (baseInput && document.activeElement !== baseInput) {
+    var ai = (_settings && _settings.ai) || {};
+    baseInput.value = ai.base_url || 'https://api.deepseek.com';
+  }
+
+  var pBadge = document.getElementById('credTranslateProviderBadge');
+  if (pBadge) {
+    var provider = ((_settings && _settings.translate) || {}).provider === 'tencent' ? 'tencent' : 'baidu';
+    pBadge.textContent = providerLabel(provider) + '（当前使用）';
+  }
+}
+
+function loadCredentials() {
+  return api('GET', '/api/config/credentials').then(function(r) {
+    if (r.ok) { _credentials = r; renderCredentials(); }
+  }).catch(function() { toast('读取密钥状态失败', 'error'); });
+}
+
+function toggleCredentialVisibility(show) {
+  document.querySelectorAll('#tab-credentials input[type="password"], #tab-credentials input[type="text"][id^="cred_"]').forEach(function(input) {
+    if (input.id === 'credAiBaseUrl') return;
+    input.type = show ? 'text' : 'password';
+  });
+}
+
+function saveCredentials() {
+  var values = {};
+  CREDENTIAL_FIELDS.forEach(function(id) {
+    var input = document.getElementById('cred_' + id);
+    if (input && input.value.trim()) values[id] = input.value.trim();
+  });
+  var baseInput = document.getElementById('credAiBaseUrl');
+  var baseUrl = baseInput ? baseInput.value.trim() : '';
+  if (baseUrl && !/^https?:\/\//i.test(baseUrl)) {
+    toast('API 地址必须以 http:// 或 https:// 开头', 'error');
+    return;
+  }
+
+  var settingsReq = Promise.resolve({ ok: true, skipped: true });
+  if (baseUrl) {
+    settingsReq = api('PUT', '/api/config/settings', { settings: { ai: { base_url: baseUrl } } });
+  }
+  var credentialsReq = Promise.resolve({ ok: true, skipped: true });
+  if (Object.keys(values).length) {
+    credentialsReq = api('PUT', '/api/config/credentials', { values: values });
+  }
+
+  Promise.all([settingsReq, credentialsReq]).then(function(results) {
+    var setRes = results[0], credRes = results[1];
+    if (!setRes.ok) throw new Error(setRes.error || 'API 地址保存失败');
+    if (!credRes.ok) throw new Error(credRes.error || '密钥保存失败');
+    if (setRes.settings) _settings = setRes.settings;
+    CREDENTIAL_FIELDS.forEach(function(id) {
+      var input = document.getElementById('cred_' + id);
+      if (input) input.value = '';
+    });
+    var show = document.getElementById('credShowPlain');
+    if (show) { show.checked = false; toggleCredentialVisibility(false); }
+    loadCredentials();
+    if (typeof loadAIStatus === 'function') loadAIStatus();
+    var saved = document.getElementById('credLastSaved');
+    if (saved) saved.textContent = '已保存 · ' + new Date().toLocaleTimeString();
+    toast('接口与密钥已保存，下次运行管道生效', 'success');
+  }).catch(function(e) {
+    toast(e.message || '保存失败', 'error');
+  });
+}
+
+function clearCredential(fieldId, label) {
+  if (!confirm('确定清除「' + label + '」在后台保存的值？\n若 .env 里仍有同名变量，运行时会回退使用。')) return;
+  api('PUT', '/api/config/credentials', { clear: [fieldId] }).then(function(r) {
+    if (r.ok) { loadCredentials(); toast('已清除：' + label, 'success'); }
+    else toast(r.error || '清除失败', 'error');
+  }).catch(function() { toast('清除请求失败', 'error'); });
+}
+
+function importEnvCredentials() {
+  var btn = document.getElementById('importEnvBtn');
+  if (btn) { btn.disabled = true; btn.textContent = '导入中…'; }
+  api('POST', '/api/config/credentials/import_env', {}).then(function(r) {
+    if (r.ok) {
+      var n = (r.imported || []).length;
+      loadCredentials();
+      toast(n ? ('已从 .env 导入 ' + n + ' 项密钥') : '没有可导入的新密钥', n ? 'success' : 'info');
+    } else {
+      toast(r.error || '导入失败', 'error');
+    }
+  }).catch(function() { toast('导入请求失败', 'error'); }).then(function() {
+    if (btn) { btn.disabled = false; btn.textContent = '从 .env 导入已有密钥'; }
+  });
+}
+
 function escHtml(str) {
   return str.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
 }
@@ -769,6 +1103,170 @@ function clearLog() {
   document.getElementById('logBox').innerHTML = '<span class="text-muted">日志已清空</span>';
 }
 
+
+// -- AI 辅助 --
+var AI_TASK_LABELS = { summary:'摘要重写', digest:'日报综述', review:'灰区二审',
+  category:'分类复核', quality:'正文质检', dedup:'同事件去重' };
+var _aiStatus = null, _aiReview = [];
+
+function loadAIStatus() {
+  api('GET', '/api/config/ai_status').then(function(r) {
+    if (r.ok) { _aiStatus = r; renderAIStatus(); }
+  }).catch(function() {});
+}
+
+function _aiLastText(name) {
+  var last = (_aiStatus && _aiStatus.last_run) || {};
+  var st = null;
+  if (name === 'summary' || name === 'digest') st = last[name];
+  else st = ((last.sidecar || {}).tasks || {})[name];
+  if (!st) return '暂无记录';
+  var parts = [];
+  if (typeof st.called === 'number') parts.push('调用 ' + st.called);
+  if (typeof st.applied === 'number') parts.push('生效 ' + st.applied);
+  if (typeof st.shadow === 'number') parts.push('影子 ' + st.shadow);
+  if (typeof st.merged === 'number') parts.push('合并 ' + st.merged);
+  if (typeof st.failed === 'number' && st.failed) parts.push('失败 ' + st.failed);
+  return parts.length ? parts.join('，') : '已完成';
+}
+
+function renderAIStatus() {
+  var c = (_aiStatus && _aiStatus.config) || {};
+  var u = (_aiStatus && _aiStatus.usage) || {};
+  var badge = document.getElementById('aiStateBadge');
+  if (badge) {
+    badge.textContent = c.enabled ? (c.key_present ? '已启用' : '缺少密钥') : '已关闭';
+    badge.className = 'status-badge ' + (c.enabled && c.key_present ? 'on' : 'off');
+  }
+  var keyEl = document.getElementById('aiKeyState');
+  if (keyEl) keyEl.textContent = c.key_present ? '密钥已配置（不显示）' : '未配置 DEEPSEEK_API_KEY';
+  var el = document.getElementById('aiEnabled'); if (el) el.value = String(!!c.enabled);
+  el = document.getElementById('aiModel'); if (el) el.value = c.model || 'deepseek-flash';
+  el = document.getElementById('aiBudget'); if (el) el.value = c.daily_budget_yuan || 3;
+  el = document.getElementById('aiShadow'); if (el) el.value = String(c.shadow_mode !== false);
+  var usageEl = document.getElementById('aiUsage');
+  if (usageEl) {
+    var cost = Number(u.cost_yuan || 0), limit = Number(c.daily_budget_yuan || 3);
+    usageEl.textContent = '今日调用 ' + (u.calls || 0) + ' 次，预计 ¥' + cost.toFixed(3)
+      + ' / 预算 ¥' + limit.toFixed(2) + '；剩余 ¥' + Number(u.remaining_yuan || (limit - cost)).toFixed(3)
+      + (u.budget_exhausted ? '（预算已耗尽，AI 已停）' : '');
+  }
+  var body = document.getElementById('aiTaskBody');
+  if (body) {
+    var tasks = c.tasks || {};
+    body.innerHTML = Object.keys(AI_TASK_LABELS).map(function(name) {
+      var mode = tasks[name] || 'off';
+      return '<tr><td>' + AI_TASK_LABELS[name] + '</td><td>'
+        + '<select class="ai-task-select" id="aiTask_' + name + '">'
+        + ['off','shadow','on'].map(function(m) {
+            return '<option value="' + m + '"' + (m === mode ? ' selected' : '') + '>'
+              + (m === 'off' ? '关闭' : m === 'shadow' ? '影子（只记录）' : '生效') + '</option>';
+          }).join('') + '</select></td><td class="text-muted">' + _aiLastText(name) + '</td></tr>';
+    }).join('');
+  }
+}
+
+function saveAISettings() {
+  var tasks = {};
+  Object.keys(AI_TASK_LABELS).forEach(function(name) {
+    var el = document.getElementById('aiTask_' + name);
+    if (el) tasks[name] = el.value;
+  });
+  var ai = {
+    enabled: document.getElementById('aiEnabled').value === 'true',
+    model: document.getElementById('aiModel').value.trim() || 'deepseek-flash',
+    daily_budget_yuan: parseFloat(document.getElementById('aiBudget').value) || 3,
+    shadow_mode: document.getElementById('aiShadow').value === 'true',
+    tasks: tasks,
+  };
+  api('PUT', '/api/config/settings', { settings: { ai: ai } }).then(function(r) {
+    if (r.ok) {
+      if (r.settings) _settings = r.settings;
+      loadAIStatus();
+      toast('AI 配置已保存，下次运行管道生效', 'success');
+    } else {
+      toast(r.error || '保存失败', 'error');
+    }
+  });
+}
+
+function testAI(btnId) {
+  var btn = document.getElementById(btnId || 'aiTestBtn');
+  if (btn) { btn.disabled = true; btn.textContent = '测试中…'; }
+  api('POST', '/api/config/ai_test', {}).then(function(r) {
+    toast(r.message || (r.ok ? '连接成功' : '连接失败'), r.ok ? 'success' : 'error');
+  }).catch(function() { toast('测试请求失败', 'error'); }).then(function() {
+    if (btn) { btn.disabled = false; btn.textContent = '测试连接'; }
+  });
+}
+
+function loadAIReview() {
+  api('GET', '/api/config/ai_review').then(function(r) {
+    if (r.ok) { _aiReview = r.items || []; renderAIReview(); }
+  }).catch(function() {});
+}
+
+function renderAIReview() {
+  var host = document.getElementById('reviewList');
+  if (!host) return;
+  var filter = (document.getElementById('reviewFilter') || {}).value || 'all';
+  var rows = _aiReview.filter(function(x) {
+    var rev = x.ai_review || {};
+    if (filter === 'exclude') return rev.verdict === 'exclude';
+    if (filter === 'include') return rev.verdict === 'include';
+    if (filter === 'quality') return !!x.content_quality;
+    if (filter === 'dedup') return !!(x.dedup_ai && x.dedup_ai.length);
+    return true;
+  });
+  var count = document.getElementById('reviewCount');
+  if (count) count.textContent = '共 ' + rows.length + ' 条';
+  if (!rows.length) { host.innerHTML = '<div class="text-muted">当前没有匹配的 AI 意见。</div>'; return; }
+  host.innerHTML = rows.map(function(x) {
+    var rev = x.ai_review || {}, cat = x.ai_category || {}, q = x.content_quality || {};
+    var title = escHtml(x.title || '（无标题）');
+    var link = /^https?:/i.test(x.url || '') ? '<a href="' + escHtml(x.url) + '" target="_blank" rel="noopener noreferrer">' + title + '</a>' : title;
+    var bits = [];
+    if (rev.verdict) {
+      var cls = rev.verdict === 'exclude' ? 'verdict-exclude' : rev.verdict === 'include' ? 'verdict-include' : 'verdict-uncertain';
+      var label = rev.verdict === 'exclude' ? '建议丢弃' : rev.verdict === 'include' ? '建议收录' : '不确定';
+      bits.push('<div class="review-box"><b>二审：</b><span class="' + cls + '">' + label
+        + '</span>（置信度 ' + Number(rev.confidence || 0).toFixed(2) + '）<br>' + escHtml(rev.reason || '')
+        + (rev.risk ? '<br><span class="text-muted">风险：' + escHtml(rev.risk) + '</span>' : '') + '</div>');
+    }
+    if (cat.category) {
+      bits.push('<div class="review-box"><b>分类：</b>' + escHtml(cat.category)
+        + (cat.agrees === false ? '（与规则不一致）' : '（与规则一致）')
+        + '<br><span class="text-muted">' + escHtml(cat.reason || '') + '</span></div>');
+    }
+    if (q.score !== undefined) {
+      bits.push('<div class="review-box"><b>正文质检：</b>' + q.score + ' 分'
+        + (q.issues && q.issues.length ? '；问题 ' + q.issues.map(function(i){ return escHtml(i.type); }).join('、') : '')
+        + (q.suggested_selector ? '<br><span class="text-muted">建议选择器：' + escHtml(q.suggested_selector) + '</span>' : '') + '</div>');
+    }
+    if (x.dedup_ai && x.dedup_ai.length) {
+      bits.push('<div class="review-box"><b>去重：</b>' + x.dedup_ai.map(function(d) {
+        return (d.same_event ? '疑似同事件' : '不同事件') + '（' + Number(d.confidence || 0).toFixed(2) + '）';
+      }).join('；') + '</div>');
+    }
+    return '<div class="review-card"><h4>' + link + '</h4>'
+      + '<div class="review-meta"><span>' + escHtml(x.source_name || '') + '</span><span>'
+      + escHtml(x.category || '') + '</span><span>评分 ' + (x.confidence_score || 0) + '</span><span>'
+      + escHtml(x.filter_decision || '') + '</span></div>' + bits.join('')
+      + '<div class="review-actions">'
+      + '<button class="btn btn-success btn-sm" onclick="aiFeedback(\'' + x.item_id + '\',\'accept\')">采纳</button>'
+      + '<button class="btn btn-outline btn-sm" onclick="aiFeedback(\'' + x.item_id + '\',\'ignore\')">忽略</button>'
+      + '<button class="btn btn-outline btn-sm" onclick="aiFeedback(\'' + x.item_id + '\',\'needs_fix\')">需修正</button>'
+      + '</div></div>';
+  }).join('');
+}
+
+function aiFeedback(itemId, action) {
+  api('POST', '/api/config/ai_feedback', { item_id: itemId, action: action }).then(function(r) {
+    toast(r.ok ? '已记录反馈' : (r.error || '记录失败'), r.ok ? 'success' : 'error');
+    if (r.ok) loadAIReview();
+  });
+}
+
 // -- Load all configs --
 
 function loadAll() {
@@ -786,6 +1284,9 @@ function loadAll() {
     }),
   ]).then(function() {
     loadTranslationStatus();
+    loadCredentials();
+    loadAIStatus();
+    loadAIReview();
   }).catch(function(e) {
     toast('无法加载配置，请确认 config_server.py 已启动', 'error');
     console.error(e);

@@ -319,10 +319,33 @@ def _run_collect_phase(record: dict, skip_fetch: bool) -> None:
     run_step(5, "提取全文并合并正文重复", _fulltext_and_dedup, record)
 
 
+def _run_ai_sidecar(record: dict) -> None:
+    """AI 增强段（不编号、fail-open）：只写自有字段，失败不中止管道。"""
+    try:
+        from .ai.tasks import run_sidecar
+        path = DATA_DIR / "classified_items.json"
+        items = json.loads(path.read_text(encoding="utf-8"))
+        stats = run_sidecar(items)
+        record.setdefault("audit", {})["ai"] = stats
+        if stats.get("skipped"):
+            print(f"[AI] 跳过增强段：{stats['skipped']}")
+        else:
+            merged = (stats.get("tasks", {}).get("dedup", {}) or {}).get("merged", 0)
+            failed = sum(int((x or {}).get("failed", 0))
+                         for x in (stats.get("tasks") or {}).values())
+            print(f"[AI] 增强段完成（失败任务 {failed} 项，合并重复 {merged} 条）")
+    except Exception as e:  # noqa: BLE001 — AI 永远不能拖垮日报
+        record.setdefault("audit", {})["ai"] = {
+            "enabled": False, "skipped": f"{type(e).__name__}: {e}"}
+        print(f"[AI] 增强段异常，已回退规则结果：{type(e).__name__}: {e}")
+
+
 def _run_analyze_phase(record: dict) -> None:
-    """阶段二：完整评分/摘要/翻译。"""
+    """阶段二：完整评分/AI 增强/摘要/翻译。"""
     from .steps.keyword_filter import run_stage2
     run_step(6, "评分过滤（阶段2：完整评分与分类）", run_stage2, record)
+
+    _run_ai_sidecar(record)
 
     from .steps.llm_processor import run as run_llm
     run_step(7, "生成摘要", run_llm, record)

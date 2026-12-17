@@ -1,0 +1,187 @@
+"""OpenAI 兼容客户端（DeepSeek）。
+
+所有 AI 任务都从这里走：预算预检 → 缓存 → HTTP → JSON 解析 → 记账 → 审计。
+调用失败抛 ``AIError``，由任务层统一捕获并回退，绝不让管道中止。
+"""
+
+from __future__ import annotations
+
+import json
+import time
+
+import httpx
+
+from . import audit, budget
+from .cache import AICache, cache_key
+from .config import effective_mode
+from .prompts import PROMPT_VERSIONS, SYSTEM_PROMPTS, build_user_prompt
+from .schemas import parse_json_object
+
+
+class AIError(RuntimeError):
+    pass
+
+
+def _headers(api_key: str) -> dict:
+    return {"Authorization": f"Bearer {api_key}",
+            "Content-Type": "application/json"}
+
+
+def _post_json(url: str, payload: dict, headers: dict, timeout: float) -> dict:
+    with httpx.Client(timeout=timeout) as client:
+        response = client.post(url, json=payload, headers=headers)
+    if response.status_code >= 400:
+        detail = response.text[:300].replace("\n", " ")
+        raise AIError(f"HTTP {response.status_code}: {detail}")
+    try:
+        return response.json()
+    except ValueError as exc:
+        raise AIError("响应不是合法 JSON") from exc
+
+
+def test_connection(config: dict | None = None) -> tuple[bool, str]:
+    from .config import load_ai_config
+
+    cfg = config or load_ai_config()
+    if not cfg.get("api_key"):
+        return False, "未配置 DEEPSEEK_API_KEY（请写入 .env 或 config/secrets.json）"
+    payload = {
+        "model": cfg["model"],
+        "messages": [
+            {"role": "system", "content": "只输出 JSON。"},
+            {"role": "user", "content": '返回 {"ok":true}'},
+        ],
+        "response_format": {"type": "json_object"},
+        "max_tokens": 20,
+        "temperature": 0,
+        "stream": False,
+    }
+    if cfg.get("provider") == "deepseek":
+        payload["thinking"] = {"type": "disabled"}
+    url = str(cfg["base_url"]).rstrip("/") + "/chat/completions"
+    try:
+        data = _post_json(url, payload, _headers(cfg["api_key"]),
+                          float(cfg.get("timeout", 60)))
+        content = (data.get("choices") or [{}])[0].get(
+            "message", {}).get("content", "")
+        parse_json_object(content)
+        return True, "连接成功"
+    except Exception as exc:  # noqa: BLE001 — 测试连接要把错误原样告诉后台
+        return False, f"{type(exc).__name__}: {exc}"
+
+
+def chat_json(task: str, payload: dict, *, max_tokens: int = 600,
+              config: dict | None = None, cache: AICache | None = None,
+              ledger: budget.BudgetLedger | None = None,
+              item_ids: list[str] | None = None,
+              raise_errors: bool = True) -> dict | None:
+    """执行一次 JSON 任务。
+
+    返回 None 表示任务关闭、预算不足或（raise_errors=False 时）调用失败。
+    """
+    from .config import load_ai_config
+
+    cfg = config or load_ai_config()
+    mode = effective_mode(cfg, task)
+    if not cfg.get("enabled") or mode == "off":
+        return None
+    if not cfg.get("api_key"):
+        if raise_errors:
+            raise AIError("未配置 DEEPSEEK_API_KEY")
+        return None
+
+    cache = cache or AICache()
+    ledger = ledger or budget.BudgetLedger()
+    system = SYSTEM_PROMPTS[task]
+    user = build_user_prompt(task, payload)
+    key = cache_key(task, PROMPT_VERSIONS[task], cfg["model"],
+                    {"system": system, "user": user})
+
+    cached = cache.get(key, int(cfg.get("cache_ttl_days", 30)))
+    if cached is not None:
+        audit.append({"event": "cache_hit", "task": task, "mode": mode,
+                      "item_ids": item_ids or []})
+        return cached
+
+    estimate = budget.worst_case_cost(len(system) + len(user), max_tokens)
+    if not ledger.reserve(estimate, float(cfg.get("daily_budget_yuan", 3.0))):
+        audit.append({"event": "budget_exhausted", "task": task,
+                      "estimate_yuan": estimate})
+        return None
+
+    body = {
+        "model": cfg["model"],
+        "messages": [{"role": "system", "content": system},
+                     {"role": "user", "content": user}],
+        "response_format": {"type": "json_object"},
+        "max_tokens": int(max_tokens),
+        "temperature": float(cfg.get("temperature", 0.2)),
+        "stream": False,
+    }
+    if cfg.get("provider") == "deepseek":
+        body["thinking"] = {"type": "disabled"}
+    url = str(cfg["base_url"]).rstrip("/") + "/chat/completions"
+    started = time.monotonic()
+    last_error = None
+    attempts = int(cfg.get("max_retries", 2)) + 1
+    data = None
+    for attempt in range(attempts):
+        try:
+            data = _post_json(url, body, _headers(cfg["api_key"]),
+                              float(cfg.get("timeout", 60)))
+            break
+        except AIError as exc:
+            last_error = exc
+            text = str(exc)
+            retryable = text.startswith("HTTP 429") or text.startswith("HTTP 5")
+            if attempt + 1 < attempts and retryable:
+                time.sleep(min(4, 1.5 ** attempt))
+                continue
+            break
+        except Exception as exc:  # noqa: BLE001 — 网络错误统一按失败处理
+            last_error = AIError(f"{type(exc).__name__}: {exc}")
+            if attempt + 1 < attempts:
+                time.sleep(min(4, 1.5 ** attempt))
+                continue
+            break
+
+    elapsed = round(time.monotonic() - started, 3)
+    if data is None:
+        ledger.release(estimate)
+        audit.append({"event": "error", "task": task, "mode": mode,
+                      "elapsed": elapsed, "error": str(last_error or "未知错误"),
+                      "item_ids": item_ids or []})
+        if raise_errors:
+            raise AIError(str(last_error or "调用失败"))
+        return None
+
+    choice = {}
+    try:
+        choice = (data.get("choices") or [{}])[0]
+        content = (choice.get("message") or {}).get("content") or ""
+        parsed = parse_json_object(content)
+    except Exception as exc:
+        ledger.release(estimate)
+        audit.append({"event": "error", "task": task, "mode": mode,
+                      "elapsed": elapsed, "error": f"解析失败: {exc}",
+                      "finish_reason": choice.get("finish_reason"),
+                      "item_ids": item_ids or []})
+        if raise_errors:
+            raise AIError(f"JSON 解析失败: {exc}") from exc
+        return None
+
+    usage = data.get("usage") if isinstance(data.get("usage"), dict) else {}
+    in_tokens = int(usage.get("prompt_tokens") or 0)
+    out_tokens = int(usage.get("completion_tokens") or 0)
+    hit = int(usage.get("prompt_cache_hit_tokens") or 0)
+    cost = budget.cost_yuan(in_tokens, out_tokens, hit)
+    ledger.settle(task, estimate, usage, cost)
+    cache.set(key, parsed)
+    audit.append({"event": "call", "task": task, "mode": mode,
+                  "model": data.get("model") or cfg["model"],
+                  "prompt_version": PROMPT_VERSIONS[task],
+                  "elapsed": elapsed, "input_tokens": in_tokens,
+                  "output_tokens": out_tokens, "cache_hit_tokens": hit,
+                  "cost_yuan": cost, "item_ids": item_ids or [],
+                  "finish_reason": choice.get("finish_reason")})
+    return parsed

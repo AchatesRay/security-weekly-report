@@ -53,6 +53,7 @@ _REPORT_DIR = None
 _SETTINGS_PATH = None
 _SOURCES_PATH = None
 _CATEGORIES_PATH = None
+_SECRETS_PATH = None
 _PIPELINE_LOG_PATH = None
 
 _pipeline_proc: "subprocess.Popen | None" = None
@@ -71,7 +72,7 @@ _STATIC_ALLOW_PREFIXES = ("reports/",)
 
 def _init_paths(project_dir: str | None = None):
     global _PROJECT_DIR, _CONFIG_DIR, _DATA_DIR, _STATE_DIR, _REPORT_DIR
-    global _SETTINGS_PATH, _SOURCES_PATH, _CATEGORIES_PATH
+    global _SETTINGS_PATH, _SOURCES_PATH, _CATEGORIES_PATH, _SECRETS_PATH
     global _PIPELINE_LOG_PATH, _FAVORITES
     global _ANNOTATIONS
 
@@ -86,6 +87,7 @@ def _init_paths(project_dir: str | None = None):
     _SETTINGS_PATH = _CONFIG_DIR / "settings.json"
     _SOURCES_PATH = _CONFIG_DIR / "source_config.yaml"
     _CATEGORIES_PATH = _CONFIG_DIR / "categories.json"
+    _SECRETS_PATH = _CONFIG_DIR / "secrets.json"
     _PIPELINE_LOG_PATH = _DATA_DIR / "pipeline_run.log"
 
     # 收藏模块：独立目录 + 规则文件；图片上限沿用 settings.images.max_bytes
@@ -176,6 +178,227 @@ def send_json(handler, data, status=200):
         handler.wfile.write(body)
     except OSError:
         pass  # 客户端断开连接，忽略
+
+
+# ── API 密钥 / 接口凭证 ──
+# 后台只回传“是否已配置”，永不回传明文。写入统一落 config/secrets.json，
+# 不进入 settings.json；页面留空表示不修改，清除必须显式提交。
+_CREDENTIAL_SPEC = {
+    "deepseek_api_key": {
+        "label": "DeepSeek API Key", "group": "ai",
+        "secret": "deepseek_api_key",
+        "aliases": ("DEEPSEEK_API_KEY",),
+        "nested": ("deepseek", "api_key"),
+        "env": ("DEEPSEEK_API_KEY",),
+    },
+    "baidu_appid": {
+        "label": "百度翻译 APPID", "group": "translate",
+        "secret": "baidu_appid",
+        "aliases": ("BAIDU_APPID", "BAIDU_APP_ID"),
+        "env": ("BAIDU_APPID", "BAIDU_APP_ID"),
+    },
+    "baidu_key": {
+        "label": "百度翻译密钥", "group": "translate",
+        "secret": "baidu_key",
+        "aliases": ("BAIDU_KEY", "BAIDU_SECRET_KEY"),
+        "env": ("BAIDU_KEY", "BAIDU_SECRET_KEY"),
+    },
+    "tmt_secret_id": {
+        "label": "腾讯云 SecretId", "group": "translate",
+        "secret": "tmt_secret_id",
+        "aliases": ("TMT_SECRET_ID", "TENCENT_SECRET_ID"),
+        "env": ("TMT_SECRET_ID", "TENCENT_SECRET_ID"),
+    },
+    "tmt_secret_key": {
+        "label": "腾讯云 SecretKey", "group": "translate",
+        "secret": "tmt_secret_key",
+        "aliases": ("TMT_SECRET_KEY", "TENCENT_SECRET_KEY"),
+        "env": ("TMT_SECRET_KEY", "TENCENT_SECRET_KEY"),
+    },
+    "scholar_api_key": {
+        "label": "Semantic Scholar API Key", "group": "optional",
+        "secret": "scholar_api_key",
+        "aliases": ("SCHOLAR_API_KEY",),
+        "env": ("SCHOLAR_API_KEY",),
+    },
+    "github_token": {
+        "label": "GitHub Token", "group": "optional",
+        "secret": "github_token",
+        "aliases": ("GITHUB_TOKEN",),
+        "env": ("GITHUB_TOKEN",),
+    },
+}
+
+
+def _credential_secret_keys(spec: dict) -> tuple[str, ...]:
+    return tuple(dict.fromkeys((spec["secret"],) + tuple(spec.get("aliases") or ())))
+
+
+def _read_secret_value(data: dict, spec: dict) -> str:
+    """从 secrets 字典里取某个凭证；兼容历史大写键与嵌套写法。"""
+    for key in _credential_secret_keys(spec):
+        value = data.get(key)
+        if isinstance(value, str) and value.strip():
+            return value.strip()
+    nested = spec.get("nested")
+    if nested:
+        node = data
+        for part in nested:
+            node = node.get(part) if isinstance(node, dict) else None
+        if isinstance(node, str) and node.strip():
+            return node.strip()
+    return ""
+
+
+def _read_credentials_for_write() -> dict:
+    """读取现有 secrets；文件存在但损坏时报错，避免覆盖未知密钥。"""
+    if not _SECRETS_PATH.exists():
+        return {}
+    try:
+        data = json.loads(_SECRETS_PATH.read_text(encoding="utf-8"))
+    except Exception as exc:
+        raise ConfigValidationError(
+            "config/secrets.json 不是合法 JSON，已拒绝写入以免覆盖现有密钥；"
+            f"请先修复该文件（{type(exc).__name__}）") from exc
+    if not isinstance(data, dict):
+        raise ConfigValidationError("config/secrets.json 顶层必须是对象，已拒绝写入")
+    return data
+
+
+def _credential_status() -> dict:
+    """只返回配置状态，绝不返回密钥明文。"""
+    data: dict = {}
+    file_error = ""
+    if _SECRETS_PATH.exists():
+        try:
+            loaded = json.loads(_SECRETS_PATH.read_text(encoding="utf-8"))
+            data = loaded if isinstance(loaded, dict) else {}
+            if not isinstance(loaded, dict):
+                file_error = "config/secrets.json 顶层不是对象"
+        except Exception as exc:
+            file_error = f"config/secrets.json 读取失败：{type(exc).__name__}"
+
+    fields = {}
+    for field_id, spec in _CREDENTIAL_SPEC.items():
+        secret_value = _read_secret_value(data, spec)
+        env_value = ""
+        for name in spec.get("env") or ():
+            value = os.environ.get(name, "")
+            if isinstance(value, str) and value.strip():
+                env_value = value.strip()
+                break
+        if secret_value and env_value:
+            source = "both"
+        elif secret_value:
+            source = "secrets"
+        elif env_value:
+            source = "env"
+        else:
+            source = "none"
+        fields[field_id] = {
+            "label": spec["label"],
+            "group": spec["group"],
+            "secret_configured": bool(secret_value),
+            "env_configured": bool(env_value),
+            "configured": bool(secret_value or env_value),
+            "source": source,
+        }
+    return {
+        "ok": True,
+        "fields": fields,
+        "storage": "config/secrets.json",
+        "file_error": file_error,
+        "clear_supported": True,
+    }
+
+
+def _validate_credential_value(value: str) -> str:
+    if not isinstance(value, str):
+        raise ConfigValidationError("密钥值必须是字符串")
+    value = value.strip()
+    if not value:
+        raise ConfigValidationError("密钥值不能为空")
+    if len(value) > 4096:
+        raise ConfigValidationError("密钥值过长（上限 4096 字符）")
+    # 密钥/Token 只允许可打印 ASCII；拒绝换行、空格等会破坏 .json/HTTP 头的字符。
+    if any(ord(ch) < 32 or ord(ch) > 126 for ch in value):
+        raise ConfigValidationError("密钥值包含非法字符（仅允许可打印 ASCII）")
+    return value
+
+
+def _save_secrets_file(data: dict) -> None:
+    """原子写入 secrets.json；把权限/磁盘错误转成可展示的校验错误。"""
+    from pipeline.utils import atomic_write
+    try:
+        _SECRETS_PATH.parent.mkdir(parents=True, exist_ok=True)
+        atomic_write(_SECRETS_PATH, data, indent=2)
+    except OSError as exc:
+        raise ConfigValidationError(
+            f"写入 config/secrets.json 失败：{exc.strerror or exc}") from exc
+    try:
+        os.chmod(_SECRETS_PATH, 0o600)
+    except OSError:
+        pass
+
+
+def _write_credentials(values: dict, clear: list) -> dict:
+    if values is None:
+        values = {}
+    if clear is None:
+        clear = []
+    if not isinstance(values, dict):
+        raise ConfigValidationError("values 必须是对象")
+    if not isinstance(clear, list) or not all(isinstance(x, str) for x in clear):
+        raise ConfigValidationError("clear 必须是字符串数组")
+    unknown = [x for x in list(values) + list(clear) if x not in _CREDENTIAL_SPEC]
+    if unknown:
+        raise ConfigValidationError(f"未知的密钥字段: {sorted(set(unknown))}")
+
+    data = _read_credentials_for_write()
+    updated, cleared = [], []
+    for field_id in clear:
+        spec = _CREDENTIAL_SPEC[field_id]
+        for key in _credential_secret_keys(spec):
+            data.pop(key, None)
+        nested = spec.get("nested")
+        if nested:
+            node = data
+            for part in nested[:-1]:
+                node = node.get(part) if isinstance(node, dict) else None
+            if isinstance(node, dict):
+                node.pop(nested[-1], None)
+        cleared.append(field_id)
+    for field_id, raw_value in values.items():
+        spec = _CREDENTIAL_SPEC[field_id]
+        data[spec["secret"]] = _validate_credential_value(raw_value)
+        updated.append(field_id)
+
+    if updated or cleared:
+        _save_secrets_file(data)
+    status = _credential_status()
+    status.update({"updated": updated, "cleared": cleared})
+    return status
+
+
+def _import_env_credentials() -> dict:
+    """把 .env / 环境变量里已有的密钥复制到 secrets.json（不返回明文）。"""
+    data = _read_credentials_for_write()
+    imported = []
+    for field_id, spec in _CREDENTIAL_SPEC.items():
+        if _read_secret_value(data, spec):
+            continue
+        for name in spec.get("env") or ():
+            value = os.environ.get(name, "")
+            if not isinstance(value, str) or not value.strip():
+                continue
+            data[spec["secret"]] = _validate_credential_value(value)
+            imported.append(field_id)
+            break
+    if imported:
+        _save_secrets_file(data)
+    status = _credential_status()
+    status.update({"imported": imported})
+    return status
 
 
 _FAVORITE_PATH_RE = re.compile(r"^/api/favorites/([0-9a-f]{16})$")
@@ -300,6 +523,24 @@ _ALLOWED_SETTINGS_SPEC = {
         "source_tiers": dict,
         "quotas": dict,
     },
+    # AI 增强段：密钥不在 settings 里，只保留运行参数与任务模式。
+    "ai": {
+        "enabled": bool,
+        "provider": str,
+        "model": str,
+        "base_url": str,
+        "thinking": bool,
+        "temperature": (int, float),
+        "timeout": (int, float),
+        "concurrency": int,
+        "max_retries": int,
+        "daily_budget_yuan": (int, float),
+        "max_input_chars": int,
+        "cache_ttl_days": int,
+        "shadow_mode": bool,
+        "tasks": dict,
+        "thresholds": dict,
+    },
 }
 
 # translate.fields 允许的取值（与 translator.SUPPORTED_FIELDS 保持一致）
@@ -334,6 +575,77 @@ def _sanitize_rolling(rolling: dict) -> dict:
         if rval is not None and not (lo <= rval <= hi):
             raise ConfigValidationError(
                 f"report.rolling.{rkey} 必须在 {lo}-{hi} 之间")
+    return clean
+
+
+def _sanitize_ai(ai: dict) -> dict:
+    """AI 段的二级嵌套校验：任务模式、阈值与数值范围。"""
+    if not isinstance(ai, dict):
+        raise ConfigValidationError("ai 必须是对象")
+    clean = dict(ai)
+    provider = str(clean.get("provider") or "deepseek")
+    if provider not in ("deepseek",):
+        raise ConfigValidationError("ai.provider 目前只支持 deepseek")
+    clean["provider"] = provider
+    if "base_url" in clean:
+        base_url = str(clean.get("base_url") or "").strip()
+        if not (base_url.startswith("http://") or base_url.startswith("https://")):
+            raise ConfigValidationError("ai.base_url 必须以 http:// 或 https:// 开头")
+        if len(base_url) > 500 or any(ch.isspace() for ch in base_url):
+            raise ConfigValidationError("ai.base_url 过长或包含空白字符")
+        clean["base_url"] = base_url.rstrip("/")
+    for key, lo, hi in (("temperature", 0, 2), ("timeout", 5, 180),
+                        ("concurrency", 1, 16), ("max_retries", 0, 5),
+                        ("daily_budget_yuan", 0.1, 100),
+                        ("max_input_chars", 1000, 50000),
+                        ("cache_ttl_days", 0, 365)):
+        if key not in clean:
+            continue
+        value = clean[key]
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            raise ConfigValidationError(f"ai.{key} 类型不正确")
+        if not (lo <= value <= hi):
+            raise ConfigValidationError(f"ai.{key} 必须在 {lo}-{hi} 之间")
+    tasks = clean.get("tasks")
+    if tasks is not None:
+        if not isinstance(tasks, dict):
+            raise ConfigValidationError("ai.tasks 必须是对象")
+        allowed = {"summary", "digest", "review", "category", "quality", "dedup"}
+        clean_tasks = {}
+        for key, value in tasks.items():
+            if key not in allowed:
+                continue
+            mode = str(value).lower()
+            if mode not in ("off", "shadow", "on"):
+                raise ConfigValidationError(f"ai.tasks.{key} 只能是 off/shadow/on")
+            clean_tasks[key] = mode
+        clean["tasks"] = clean_tasks
+    thresholds = clean.get("thresholds")
+    if thresholds is not None:
+        if not isinstance(thresholds, dict):
+            raise ConfigValidationError("ai.thresholds 必须是对象")
+        ranges = {"review_min": (0, 100), "review_max": (0, 100),
+                  "summary_min_chars": (50, 1000),
+                  "summary_max_chars": (50, 1000),
+                  "quality_mark_below": (0, 100),
+                  "dedup_auto_merge": (0, 1),
+                  "dedup_max_pairs": (0, 500)}
+        clean_thresholds = {}
+        for key, (lo, hi) in ranges.items():
+            if key not in thresholds:
+                continue
+            value = thresholds[key]
+            if isinstance(value, bool) or not isinstance(value, (int, float)):
+                raise ConfigValidationError(f"ai.thresholds.{key} 类型不正确")
+            if not (lo <= value <= hi):
+                raise ConfigValidationError(
+                    f"ai.thresholds.{key} 必须在 {lo}-{hi} 之间")
+            clean_thresholds[key] = value
+        if (clean_thresholds.get("review_min") is not None
+                and clean_thresholds.get("review_max") is not None
+                and clean_thresholds["review_min"] > clean_thresholds["review_max"]):
+            raise ConfigValidationError("ai.thresholds.review_min 不能大于 review_max")
+        clean["thresholds"] = clean_thresholds
     return clean
 
 
@@ -451,6 +763,9 @@ def sanitize_settings(raw: dict) -> dict:
         qval = quality.get(qkey)
         if qval is not None and not (lo <= qval <= hi):
             raise ConfigValidationError(f"quality.{qkey} 必须在 {lo}-{hi} 之间")
+
+    if "ai" in out:
+        out["ai"] = _sanitize_ai(out["ai"])
     return out
 
 
@@ -900,6 +1215,8 @@ class ConfigHandler(http.server.SimpleHTTPRequestHandler):
             return self._get_sources()
         elif path == "/api/config/settings":
             return self._get_settings()
+        elif path == "/api/config/credentials":
+            return self._get_credentials()
         elif path == "/api/pipeline/status":
             return self._pipeline_status()
         elif path == "/api/config/category_order":
@@ -908,6 +1225,10 @@ class ConfigHandler(http.server.SimpleHTTPRequestHandler):
             return self._get_source_status()
         elif path == "/api/config/translation_status":
             return self._get_translation_status()
+        elif path == "/api/config/ai_status":
+            return self._get_ai_status()
+        elif path == "/api/config/ai_review":
+            return self._get_ai_review()
 
         # ── 选文标注 API（只读列表 + 导出；写接口在 POST）──
         if path == "/api/annotations":
@@ -946,6 +1267,8 @@ class ConfigHandler(http.server.SimpleHTTPRequestHandler):
             return self._put_sources()
         elif path == "/api/config/settings":
             return self._put_settings()
+        elif path == "/api/config/credentials":
+            return self._put_credentials()
         elif path == "/api/config/category_order":
             return self._put_category_order()
 
@@ -968,6 +1291,12 @@ class ConfigHandler(http.server.SimpleHTTPRequestHandler):
             return self._post_favorite()
         if path == "/api/annotations":
             return self._post_annotation()
+        if path == "/api/config/ai_feedback":
+            return self._post_ai_feedback()
+        if path == "/api/config/credentials/import_env":
+            return self._post_import_env_credentials()
+        if path == "/api/config/ai_test":
+            return self._post_ai_test()
 
         send_json(self, {"error": "Not found"}, 404)
 
@@ -1000,6 +1329,17 @@ class ConfigHandler(http.server.SimpleHTTPRequestHandler):
     def _get_settings(self):
         cfg = read_json(_SETTINGS_PATH)
         send_json(self, {"ok": True, "settings": cfg})
+
+    def _get_credentials(self):
+        send_json(self, _credential_status())
+
+    def _put_credentials(self):
+        data = json.loads(read_body(self))
+        result = _write_credentials(data.get("values") or {}, data.get("clear") or [])
+        send_json(self, result)
+
+    def _post_import_env_credentials(self):
+        send_json(self, _import_env_credentials())
 
     def _put_settings(self):
         data = json.loads(read_body(self))
@@ -1094,6 +1434,59 @@ class ConfigHandler(http.server.SimpleHTTPRequestHandler):
             pass
         send_json(self, {"ok": bool(status), "status": status or None,
                          "mtime": mtime})
+
+    def _get_ai_status(self):
+        """AI 运行状态：配置、今日用量、上次各任务统计、最近错误。"""
+        from pipeline.ai.status import public_status
+        send_json(self, {"ok": True, **public_status()})
+
+    def _get_ai_review(self):
+        """AI 辅助队列：只返回带 AI 意见的条目，供后台人工确认。"""
+        items = read_json(_DATA_DIR / "classified_items.json") or []
+        rows = []
+        for item in items if isinstance(items, list) else []:
+            if not isinstance(item, dict):
+                continue
+            if not any(k in item for k in (
+                    "ai_review", "ai_category", "content_quality", "dedup_ai")):
+                continue
+            rows.append({
+                "item_id": item.get("item_id", ""),
+                "title": item.get("title", ""),
+                "url": item.get("url", ""),
+                "source_name": item.get("source_name", ""),
+                "category": item.get("category", ""),
+                "confidence_score": item.get("confidence_score", 0),
+                "filter_decision": item.get("filter_decision", ""),
+                "ai_review": item.get("ai_review"),
+                "ai_category": item.get("ai_category"),
+                "content_quality": item.get("content_quality"),
+                "dedup_ai": item.get("dedup_ai"),
+            })
+        rows.sort(key=lambda x: (
+            0 if (x.get("ai_review") or {}).get("verdict") == "exclude" else 1,
+            -float(x.get("confidence_score") or 0)))
+        send_json(self, {"ok": True, "items": rows[:200], "count": len(rows)})
+
+    def _post_ai_feedback(self):
+        data = json.loads(read_body(self))
+        item_id = str(data.get("item_id") or "").strip()
+        action = str(data.get("action") or "").strip()
+        if not item_id or action not in ("accept", "ignore", "needs_fix"):
+            raise ConfigValidationError("item_id/action 非法")
+        row = {"ts": datetime.now().isoformat(timespec="seconds"),
+               "item_id": item_id, "action": action,
+               "note": str(data.get("note") or "")[:500]}
+        path = _STATE_DIR / "ai_feedback.jsonl"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with open(path, "a", encoding="utf-8") as f:
+            f.write(json.dumps(row, ensure_ascii=False) + "\n")
+        send_json(self, {"ok": True})
+
+    def _post_ai_test(self):
+        from pipeline.ai.client import test_connection
+        ok, message = test_connection()
+        send_json(self, {"ok": ok, "message": message})
 
     def _pipeline_status(self):
         global _pipeline_proc

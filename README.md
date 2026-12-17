@@ -7,10 +7,11 @@
 - **156 个信源记录（每日 46 + 每周观察 50 + 停用 16 + 归档 44）** — RSS、API、HTTP 爬虫三种采集方式；零发布源不删除，转为每周观察
 - **两阶段评分过滤** — 先快速筛掉无关内容，再完整评分分类，确保报告质量
 - **主题分类导航** — 顶部筛选条分两行：上行「收录 / 收藏 / 待复核」切换内容范围，下行「全部 + 6 个主题」（①AI/LLM 安全、②威胁情报与攻防对抗、③漏洞态势与供应链安全、④政策法规与标准框架、⑤产业动态与技术趋势、⑥数据安全与隐私保护）单行横滑筛选，主题计数随范围联动；报告按相关性从高到低排列；⑦ 产业与商业动态仍参与评分与后台「待复核」，但主题权重只有 0.15，不上报告页（`HIDDEN_REPORT_CATEGORIES`）
-- **AI 摘要生成** — 抽取式摘要（先洗掉网页噪声，再摘取最值得看的**一整段连续内容**，按句边界收尾），无需外部 API；长度可按分类分档，并标注「自动提炼 / 原文节选」
+- **摘要生成（可接 AI）** — 默认抽取式摘要（先洗掉网页噪声，再摘取最值得看的**一整段连续内容**，按句边界收尾），无需外部 API；开启 AI 后只对当天新增 + 待复核重写，失败回退抽取式，并标注「AI 提炼 / 自动提炼 / 原文节选」
+- **AI 增强段（可选，默认关闭）** — 在评分分类之后、摘要之前挂一个不编号的增强段：摘要重写、日报综述、灰区二审、分类复核、正文质检、同事件去重；默认全部影子运行，失败不中止管道，日预算硬上限，二审/分类/质检/去重意见只进后台
 - **自动翻译** — 非中文的**标题与摘要**自动翻译为中文（腾讯云 TMT / 百度翻译，按 `settings.json` 的 `translate.provider` 选择；**正文保持原文**）
 - **双栏阅读工作台** — 桌面左索引右常驻正文；移动端单栏列表 + 全屏阅读层，底部固定「收藏 / 标记 / 返回」，系统返回键可关闭详情；正文末尾唯一的「阅读原文」入口在新标签页打开原站全文，原页阅读位置不受影响；桌面/移动共用同一份响应式 HTML；列表行显示发布日期（`M.D`），当日新增条目带 `new` 标记
-- **管理后台** — Web 界面管理信源、摘要/翻译等运行参数、管道启停；信源表每行显示今日抓取状态，并在下方给出「上次成功时间 · 近 14 天产出」，可直接切换日更/周更；顶部统计另列「窗口中零产出」个数。翻译页同时显示当前配置与上次运行实际使用的渠道。主题分类不在后台编辑，定义与顺序以 `config/categories.json` 文件内顺序为准
+- **管理后台** — Web 界面管理信源、摘要/翻译/AI 等运行参数、管道启停；信源表每行显示今日抓取状态，并在下方给出「上次成功时间 · 近 14 天产出」，可直接切换日更/周更；顶部统计另列「窗口中零产出」个数。翻译页同时显示当前配置与上次运行实际使用的渠道；「AI 辅助」页可切换六项任务模式、看今日费用与错误，「待复核」页展示二审/分类/质检/去重建议并记录人工反馈。主题分类不在后台编辑，定义与顺序以 `config/categories.json` 文件内顺序为准
 - **文章收藏** — 详情页一键收藏，自动生成标签（分类 / CVE / 领域词 / 关键词），收藏内容以完整快照独立存放，可在「我的收藏」页搜索、筛选、改标签、写备注、删除与导出
 - **预压缩** — 报告 HTML 与 manifest 自动 gzip 预压缩；单篇 JSON 交给传输层压缩
 - **日更 + 14 天滚动窗口** — 新条目按天累加，`first_seen` 落在窗口内的条目持续展示；`python app.py retention` 清理超期数据（不备份，`data/favorites/` 不受影响）
@@ -23,7 +24,9 @@ pip install -r requirements.txt
 
 # 2. 配置环境变量（参考 .env.example）
 cp .env.example .env
-# 编辑 .env，填入翻译密钥：腾讯云 TMT_SECRET_ID / TMT_SECRET_KEY
+# 也可以先跳过这一步：启动后台后，在「🔑 接口与密钥」页直接填写
+# 翻译、AI 与可选 API 的密钥，保存后立即生效，无需重启。
+# 编辑 .env 的方式仍保留：腾讯云 TMT_SECRET_ID / TMT_SECRET_KEY
 # （改用百度翻译则填 BAIDU_APPID / BAIDU_KEY，并把 settings.json 的 translate.provider 设为 baidu）
 
 # 3. 完整运行（抓取 + 处理 + 生成报告）
@@ -118,7 +121,7 @@ SecurityInfo/
 │   ├── scoring_keywords.json     # 评分关键词（强/中/弱三级 + 分类 + 内容类型）
 │   ├── settings.json             # 管理后台全局设置
 │   ├── favorite_tags.json        # 收藏自动标签规则（分类短名 / 领域词表 / 泛词黑名单）
-│   └── secrets.json              # API 密钥（gitignored，建议改用 .env）
+│   └── secrets.json              # API 密钥（gitignored；后台「接口与密钥」页写入）
 │
 ├── templates/                    # Jinja2 模板
 │   └── weekly_report.html        # 日报 HTML 模板（文件名沿用历史约定）
@@ -175,6 +178,27 @@ SecurityInfo/
 > **跨周发布台账**：第 5 步的指纹去重只处理本轮内容；`data/state/published_ledger.json`
 > 记录报告成功生成后的已发布条目，下一周自动过滤同一 URL/同一正文的重复稿。
 > 台账是持久状态，不在 `INTERMEDIATE_FILES` 清理名单里；同周重跑不会拦截（否则重跑会清空本周内容）。
+
+## AI 增强段（可选，2026-12-16）
+
+AI 不是第 10 步：它在第 6 步「评分分类」之后、第 7 步「摘要」之前旁路运行。评分规则、收录阈值、分类正本、抓取/解析/渲染都不改；**任何一项 AI 失败都回退规则结果，日报照常生成**。
+
+| 能力 | 位置 | 产出 | 是否改变报告 |
+|---|---|---|---|
+| 摘要重写 | 第 7 步 | 更好读的摘要 + 原文证据句 | 是（只改文案） |
+| 日报综述 | 第 9 步 | 3–5 条今日要点 + 趋势 | 是（新增板块，失败隐藏） |
+| 灰区二审 | 6–7 步之间 | 建议收录/丢弃 + 理由 + 风险 | 否（只进后台） |
+| 分类复核 | 6–7 步之间 | 建议分类 + 置信度 | 否（只标记） |
+| 正文质检 | 6–7 步之间 | 质量分 + 问题类型 + 证据 | 否（只标记） |
+| 同事件去重 | 6–7 步之间 | 是否同一事件 + 置信度 | 是（仅 `on` 且 ≥0.9 才合并，可回退） |
+
+**默认状态**：`ai.enabled=false`；即使打开，所有任务也先 `shadow`（只记录、不改报告），确认样本达标后再逐项切 `on`。`ai.shadow_mode=true` 时，任何 `on` 都会强制降级为影子。
+
+**数据边界**：公开报告只允许出现 `ai_summary`、`ai_summary_kind` 和 `digest`；`ai_review`、`ai_category`、`content_quality`、`dedup_ai` 只写 `classified_items.json` 与后台状态，绝不进 `reports/`。发给模型的内容只有标题、摘要/净化正文、候选分类、来源名；不送 URL、评分、阈值、密钥与原始 HTML。
+
+**成本与预算**：按 DeepSeek 2026-12-14 定价、空闲时段、缓存未命中和 1.15 余量估算，六项全开约 **¥0.65/天**；`ai.daily_budget_yuan` 是硬上限（默认 ¥3），达到 80% 后台标黄，100% 自动停 AI、管道继续。结果按「任务 + 提示词版本 + 模型 + 内容哈希」缓存 30 天，`--skip-fetch` 重跑几乎全部命中。
+
+**启用方式**：在后台「🔑 接口与密钥」页填写 DeepSeek API Key 与 API 地址（也可写 `.env`），在「AI 辅助」页把 `ai.enabled` 改为 `true`，先保持 `shadow_mode=true` 跑样本；**密钥只写 `config/secrets.json`（后台页面负责写入）或 `.env`，绝不写进 `settings.json`**。后台保存的密钥优先于 `.env` 同名变量。
 
 ### 评分机制
 
@@ -477,14 +501,32 @@ python scripts/report_diff.py compare `
 > ZDI 的 `/rss/published/` 能正常抓取，但内容全是 `ZDI-xx-xxxx` 漏洞通告，
 > 按选文口径用 `title_exclude: ['^ZDI-\d{2}-\d{4}']` 在解析阶段过滤。
 
+### 接口与密钥（后台统一填写）
+
+管理后台「🔑 接口与密钥」页集中管理所有外部接口凭证，保存到本机
+`config/secrets.json`（gitignored、权限 600），页面只显示「已配置 / 未配置」，
+**不回显明文**。
+
+| 分组 | 字段 | 用途 |
+|---|---|---|
+| AI | DeepSeek API Key、API 地址 | AI 增强段；地址写入 `settings.ai.base_url` |
+| 翻译 | 百度 APPID / 密钥；腾讯云 SecretId / SecretKey | 按当前 `translate.provider` 使用 |
+| 可选 API | Semantic Scholar API Key、GitHub Token | 提高接口频率限制，不填也能运行 |
+
+规则：输入框留空表示保持原值；「清除」只删 `secrets.json` 里的值，`.env` 同名变量仍可回退；
+「从 .env 导入已有密钥」可一键把环境变量迁移到后台管理。**后台保存的密钥优先于 `.env` 同名变量**，
+保存后下一次管道运行生效，不需要重启后台。
+
+相关接口：`GET /api/config/credentials`（只回状态）、`PUT /api/config/credentials`
+（`values` / `clear`）、`POST /api/config/credentials/import_env`（仅返回导入了哪些字段）。
+
 ### 设置 (`config/settings.json`)
 
 只保存非敏感项：去重阈值与天数、翻译超时与**翻译范围**、摘要长度分档、日更滚动窗口（`report.rolling`）与保留期。**分类定义已拆到独立正本 `config/categories.json`，不再写在这里。**
 
-> **密钥一律不写入此文件。** 腾讯云密钥只从环境变量
-> `TMT_SECRET_ID` / `TMT_SECRET_KEY`（兼容旧名 `TENCENT_SECRET_ID` /
-> `TENCENT_SECRET_KEY`）或 `config/secrets.json` 读取；管理后台的翻译页
-> 也不再提供密钥输入框。后台保存设置时会按白名单裁剪字段，未声明的键
+> **密钥一律不写入此文件。** 腾讯云 / 百度 / DeepSeek / Semantic Scholar /
+> GitHub 的密钥统一在后台「🔑 接口与密钥」页填写，写入 `config/secrets.json`；
+> 也兼容 `.env` 环境变量。后台保存设置时会按白名单裁剪字段，未声明的键
 > （含历史上的 `tencent_secret_*`）会被直接丢弃。
 
 ### 主题分类 (`config/categories.json`)
@@ -700,6 +742,30 @@ python scripts/report_diff.py compare `
 > `fallback`（原文节选，例如原文只有寥寥几句）、`empty`（无可用文本）。
 > 报告「摘要」栏右上角据此显示「自动提炼 / 原文节选」，读者不必猜这段是改写还是摘抄。
 
+### AI 增强段 (`config/settings.json` 的 `ai` 段)
+
+| 配置项 | 默认值 | 说明 |
+|---|---|---|
+| `enabled` | `false` | 总开关；关闭时不产生任何 AI 调用 |
+| `provider` / `model` | `deepseek` / `deepseek-flash` | OpenAI 兼容渠道与模型名 |
+| `base_url` | `https://api.deepseek.com` | 可替换代理地址 |
+| `thinking` | `false` | 关闭思考模式，控制输出 token |
+| `temperature` | `0.2` | 非思考模式下的采样温度 |
+| `timeout` / `max_retries` | `60` / `2` | 单次超时与仅对 429/5xx/网络错误的重试次数 |
+| `concurrency` | `6` | 批处理并发数 |
+| `daily_budget_yuan` | `3.0` | 当日硬上限；调用前预占、调用后按实际结算 |
+| `max_input_chars` | `8000` | 单篇正文截断上限 |
+| `cache_ttl_days` | `30` | 结果缓存有效期；0 表示不读缓存 |
+| `shadow_mode` | `true` | 全局影子开关；打开时所有 `on` 都按 `shadow` 执行 |
+| `tasks` | 六项均 `shadow` | 六项任务各自 `off` / `shadow` / `on` |
+| `thresholds.review_min/max` | `50` / `85` | 灰区二审分数带 |
+| `thresholds.summary_min/max_chars` | `120` / `280` | AI 摘要长度目标 |
+| `thresholds.quality_mark_below` | `70` | 正文质检低于此分进后台抽查队列 |
+| `thresholds.dedup_auto_merge` | `0.9` | 自动合并所需置信度 |
+| `thresholds.dedup_max_pairs` | `150` | 每日最多比较的边界对数 |
+
+翻译本期不接 AI：`pipeline/steps/translator.py` 保持百度/腾讯渠道不变，`ai.tasks` 中没有翻译项。
+
 ### 正文清洗（步骤 5，`pipeline/steps/fulltext_extractor.py`）
 
 摘要不足 300 字的文章会去抓原始网页，从导航/广告/评论框里认出真正的正文。清洗结果
@@ -771,14 +837,17 @@ python scripts/summary_quality_report.py 改前.json 改后.json   # 对比（�
 
 | 变量 | 用途 | 必填 |
 |------|------|------|
-| `TMT_SECRET_ID` | 腾讯云翻译 API 密钥 ID（兼容旧名 `TENCENT_SECRET_ID`） | **是**（翻译步骤） |
-| `TMT_SECRET_KEY` | 腾讯云翻译 API 密钥 Key（兼容旧名 `TENCENT_SECRET_KEY`） | **是**（`provider=tencent` 时） |
-| `BAIDU_APPID` | 百度翻译开放平台 APP ID | **是**（`provider=baidu` 时） |
-| `BAIDU_KEY` | 百度翻译开放平台密钥 | **是**（`provider=baidu` 时） |
+| `TMT_SECRET_ID` | 腾讯云翻译 API 密钥 ID（兼容旧名 `TENCENT_SECRET_ID`） | 否（可在后台填写） |
+| `TMT_SECRET_KEY` | 腾讯云翻译 API 密钥 Key（兼容旧名 `TENCENT_SECRET_KEY`） | 否（可在后台填写） |
+| `BAIDU_APPID` | 百度翻译开放平台 APP ID | 否（可在后台填写） |
+| `BAIDU_KEY` | 百度翻译开放平台密钥 | 否（可在后台填写） |
 | `CONFIG_USERNAME` | 管理后台 HTTP Basic Auth 用户名 | 否（留空不启用认证） |
 | `CONFIG_PASSWORD` | 管理后台 HTTP Basic Auth 密码 | 否（留空不启用认证） |
-| `SCHOLAR_API_KEY` | Semantic Scholar API 密钥 | 否（无 key 有频率限制） |
-| `GITHUB_TOKEN` | GitHub Personal Access Token | 否（无 token 有频率限制） |
+| `SCHOLAR_API_KEY` | Semantic Scholar API 密钥 | 否（可在后台填写） |
+| `GITHUB_TOKEN` | GitHub Personal Access Token | 否（可在后台填写） |
+| `DEEPSEEK_API_KEY` | DeepSeek API 密钥（AI 增强段） | 否（可在后台填写） |
+| `DEEPSEEK_BASE_URL` | DeepSeek API 地址；仅在 settings 未填时回退 | 否 |
+| `AI_DAILY_BUDGET_YUAN` | AI 日费用上限；仅在 settings 未填时回退 | 否 |
 | `REPORT_LEGACY_DATA` | 过渡开关：设为 `1` 时额外写 all/review/cat 数据文件（默认只写 manifest + 单篇） | 否（仅 7 天过渡期使用） |
 
 ---
@@ -792,6 +861,7 @@ python scripts/summary_quality_report.py 改前.json 改后.json   # 对比（�
 - **评分替代分类器**：`scorer.py` 的词级评分模型替代了旧版的规则分类器，评分同时完成分类
 - **两阶段过滤**：stage1 用标题+前200字快速预筛（减少全文抓取量），stage2 完整评分
 - **预压缩**：`utils.precompress()` 为 HTML 与整份/分类数据生成 `.gz` 版本；单篇正文文件不生成 `.gz`，由 Caddy 传输层压缩
+- **密钥统一后台填写**：所有外部接口密钥写 `config/secrets.json`，后台只回状态不回显明文；后台值优先 `.env`，保存后下次管道运行生效
 - **移动端轻量化**：详情按单篇拆分 JSON 按需加载；初始 HTML 约 450KB（模板/样式/脚本），打开一篇只取约 20KB
 
 ---
@@ -839,7 +909,8 @@ python scripts/dedup_report.py
 ### 红线
 
 - 不要直接运行 `pipeline/utils/scraper.py` 或 `pipeline/orchestrator.py` — 始终通过 `app.py` 入口
-- **任何密钥都不得写入 `config/` 下的配置文件或提交进版本库** — 腾讯云密钥用 `.env` 或 `config/secrets.json`，其余用环境变量
+- **任何密钥都不得写入 `config/` 下除 `secrets.json` 外的配置文件，也不得提交进版本库** — 翻译/AI/可选 API 密钥统一在后台「🔑 接口与密钥」页填写，落 `config/secrets.json`；`.env` 仍兼容
+- AI 意见（`ai_review` / `ai_category` / `content_quality` / `dedup_ai`）只能进后台，不得写入 `reports/`；AI 失败必须回退规则结果
 - 评分阈值（stage1: 30, stage2: 80）改动需谨慎，影响报告条数质量
 - `config/source_config.yaml` 中 `enabled: false` 的信源不要删除，留作记录
 - `templates/weekly_report.html` 中的 `<!--DETAIL_PANEL_START-->` / `<!--DETAIL_PANEL_END-->` 是历史移动版转换标记；单 HTML 后窄屏由 CSS 隐藏详情栏，保留不影响渲染，不要删除
@@ -853,3 +924,4 @@ python scripts/dedup_report.py
 - [设计文档](docs/superpowers/specs/2026-06-22-security-weekly-report-design.md) — 分类体系、标签维度、布局规范
 - [API 采集设计](docs/superpowers/specs/2026-06-30-api-collector-design.md) — API 采集通道设计
 - [架构精简阶段 0：安全网与准入条件](docs/architecture-slimming-phase0.md) — 冻结样本、报告对比、确定性重放与阶段 1 门禁
+- [AI 增强段运维手册](docs/ai_sidecar.md) — 六项能力、启用/影子/回退、费用与数据边界

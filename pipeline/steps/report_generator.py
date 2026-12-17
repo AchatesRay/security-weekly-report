@@ -485,7 +485,7 @@ def _item_content_digest(item: dict) -> str:
 
 def build_report_manifest(accepted: list[dict], review: list[dict],
                           groups: dict, cat_index: dict, edition: str,
-                          generated_at: str) -> dict:
+                          generated_at: str, digest: dict | None = None) -> dict:
     accepted_ids = {str(x.get("item_id")) for x in accepted if x.get("item_id")}
     categories = []
     for idx, (cat_name, cat_items) in enumerate(groups.items()):
@@ -509,20 +509,23 @@ def build_report_manifest(accepted: list[dict], review: list[dict],
             "decision": "accepted" if iid in accepted_ids else "review",
             "content_sha256": _item_content_digest(item),
         })
-    return {
+    manifest = {
         "version": 1, "edition": edition, "generated_at": generated_at,
         "counts": {"accepted": len(accepted), "review": len(review),
                    "items": len(rows)},
         "categories": categories, "items": rows,
     }
+    if digest:
+        manifest["digest"] = digest
+    return manifest
 
 
 def save_report_manifest(accepted: list[dict], review: list[dict],
                          groups: dict, cat_index: dict, edition: str,
-                         generated_at: str) -> Path:
+                         generated_at: str, digest: dict | None = None) -> Path:
     path = REPORTS_DIR / f"data_{edition}_manifest.json"
     atomic_write(path, build_report_manifest(
-        accepted, review, groups, cat_index, edition, generated_at))
+        accepted, review, groups, cat_index, edition, generated_at, digest))
     return path
 
 
@@ -663,6 +666,16 @@ def generate_report():
     json_items = accepted_items + json_review
     groups = group_by_category(accepted_items)
     cat_index = {name: i for i, name in enumerate(groups)}
+
+    # AI 日报综述：只在任务 on 时返回；shadow/失败都返回 None，整块隐藏。
+    digest = None
+    try:
+        from ..ai.tasks import build_digest
+        digest = build_digest(accepted_items, edition)
+        if digest:
+            print(f"[AI-DIGEST] 今日要点 {len(digest.get('bullets', []))} 条")
+    except Exception as e:  # noqa: BLE001
+        print(f"[AI-DIGEST] 已隐藏今日要点：{type(e).__name__}: {e}")
     all_items = accepted_items + json_review
     total_count = len(accepted_items)
     review_count = len(json_review)
@@ -697,7 +710,7 @@ def generate_report():
         total_count=total_count, review_count=review_count, groups=groups,
         json_items=json_items, translation_warning=translation_warning,
         cat_names=cat_names, cat_counts=cat_counts, brief_items=brief_items,
-        brief_meta=brief_meta,
+        brief_meta=brief_meta, digest=digest,
         brief_items_json=_json_for_script(brief_items),
         brief_meta_json=_json_for_script(brief_meta))
 
@@ -709,7 +722,7 @@ def generate_report():
                                      keep_ids=window_ids)
     manifest_path = save_report_manifest(
         accepted_items, json_review, groups, cat_index, edition,
-        now.strftime("%Y-%m-%d %H:%M:%S"))
+        now.strftime("%Y-%m-%d %H:%M:%S"), digest)
     if legacy:
         save_weekly_data(accepted_items, edition)
         save_weekly_data(json_review, f"{edition}_review")
