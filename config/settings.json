@@ -123,7 +123,7 @@
     "precompress": false
   },
   "ai": {
-    "enabled": false,
+    "enabled": true,
     "provider": "deepseek",
     "model": "deepseek-flash",
     "base_url": "https://api.deepseek.com",
@@ -135,14 +135,13 @@
     "daily_budget_yuan": 3.0,
     "max_input_chars": 8000,
     "cache_ttl_days": 30,
-    "shadow_mode": true,
     "tasks": {
-      "summary": "shadow",
-      "digest": "shadow",
-      "review": "shadow",
-      "category": "shadow",
-      "quality": "shadow",
-      "dedup": "shadow"
+      "summary": "on",
+      "digest": "on",
+      "review": "on",
+      "category": "on",
+      "quality": "on",
+      "dedup": "on"
     },
     "thresholds": {
       "review_min": 50,
@@ -150,6 +149,7 @@
       "summary_min_chars": 120,
       "summary_max_chars": 500,
       "quality_mark_below": 70,
+      "category_min_confidence": 0.75,
       "dedup_auto_merge": 0.9,
       "dedup_max_pairs": 150
     }

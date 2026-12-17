@@ -8,7 +8,7 @@
 - **两阶段评分过滤** — 先快速筛掉无关内容，再完整评分分类，确保报告质量
 - **主题分类导航** — 顶部筛选条分两行：上行「收录 / 收藏 / 待复核」切换内容范围，下行「全部 + 6 个主题」（①AI/LLM 安全、②威胁情报与攻防对抗、③漏洞态势与供应链安全、④政策法规与标准框架、⑤产业动态与技术趋势、⑥数据安全与隐私保护）单行横滑筛选，主题计数随范围联动；报告按相关性从高到低排列；⑦ 产业与商业动态仍参与评分与后台「待复核」，但主题权重只有 0.15，不上报告页（`HIDDEN_REPORT_CATEGORIES`）
 - **摘要生成（可接 AI）** — 默认抽取式摘要（先洗掉网页噪声，再摘取最值得看的**一整段连续内容**，按句边界收尾），无需外部 API；开启 AI 后只对当天新增 + 待复核重写，失败回退抽取式，并标注「AI 提炼 / 自动提炼 / 原文节选」
-- **AI 增强段（可选，默认关闭）** — 在评分分类之后、摘要之前挂一个不编号的增强段：摘要重写、日报综述、灰区二审、分类复核、正文质检、同事件去重；默认全部影子运行，失败不中止管道，日预算硬上限，二审/分类/质检/去重意见只进后台
+- **AI 增强段（可选，默认关闭）** — 在评分分类之后、摘要之前挂一个不编号的增强段：摘要重写、日报综述、灰区二审、分类复核、正文质检、同事件去重；无影子模式，打开即按分级规则生效，失败不中止管道，日预算硬上限
 - **自动翻译** — 非中文的**标题与摘要**自动翻译为中文（腾讯云 TMT / 百度翻译，按 `settings.json` 的 `translate.provider` 选择；**正文保持原文**）
 - **双栏阅读工作台** — 桌面左索引右常驻正文；移动端单栏列表 + 全屏阅读层，底部固定「收藏 / 标记 / 返回」，系统返回键可关闭详情；正文末尾唯一的「阅读原文」入口在新标签页打开原站全文，原页阅读位置不受影响；桌面/移动共用同一份响应式 HTML；列表行显示发布日期（`M.D`），当日新增条目带 `new` 标记
 - **管理后台** — Web 界面管理信源、摘要/翻译/AI 等运行参数、管道启停；信源表每行显示今日抓取状态，并在下方给出「上次成功时间 · 近 14 天产出」，可直接切换日更/周更；顶部统计另列「窗口中零产出」个数。翻译页同时显示当前配置与上次运行实际使用的渠道；「AI 辅助」页可切换六项任务模式、看今日费用与错误，「待复核」页展示二审/分类/质检/去重建议并记录人工反馈。主题分类不在后台编辑，定义与顺序以 `config/categories.json` 文件内顺序为准
@@ -187,28 +187,22 @@ AI 不是第 10 步：它在第 6 步「评分分类」之后、第 7 步「摘�
 |---|---|---|---|
 | 摘要重写 | 第 7 步 | 更好读的摘要 + 原文证据句 | 是（只改文案） |
 | 日报综述 | 第 9 步 | 3–5 条今日要点 + 趋势 | 是（新增板块，失败隐藏） |
-| 灰区二审 | 6–7 步之间 | 建议收录/丢弃 + 理由 + 风险 | 否（只进后台） |
-| 分类复核 | 6–7 步之间 | 建议分类 + 置信度 | 否（只标记） |
+| 灰区二审 | 6–7 步之间 | 建议收录/丢弃 + 理由 + 风险 | 是（仅待复核条目展示结论/理由/置信度，带免责标识） |
+| 分类复核 | 6–7 步之间 | 建议分类 + 置信度 | 是（置信度 ≥0.75 才改，原分类保留在 `category_before_ai`；不会移入报告隐藏分类） |
 | 正文质检 | 6–7 步之间 | 质量分 + 问题类型 + 证据 | 否（只标记） |
-| 同事件去重 | 6–7 步之间 | 是否同一事件 + 置信度 | 是（仅 `on` 且 ≥0.9 才合并，可回退） |
+| 同事件去重 | 6–7 步之间 | 是否同一事件 + 置信度 | 是（置信度 ≥0.9 才合并，保留 `merged_items`/`merged_into`） |
 
-**默认状态**：`ai.enabled=false`；即使打开，所有任务也先 `shadow`（只记录、不改报告），确认样本达标后再逐项切 `on`。`ai.shadow_mode=true` 时，任何 `on` 都会强制降级为影子。
+**默认状态**：`ai.enabled=false`；打开后六项任务默认 `on`，不再有影子模式。分级规则：摘要与综述直接进报告；正文质检只记录；分类置信度 ≥ `category_min_confidence` 才改并保留原值；灰区二审只给建议、不改收录；去重置信度 ≥ `dedup_auto_merge` 才合并。
 
-**数据边界**：公开报告只允许出现 `ai_summary`、`ai_summary_kind` 和 `digest`；`ai_review`、`ai_category`、`content_quality`、`dedup_ai` 只写 `classified_items.json` 与后台状态，绝不进 `reports/`。发给模型的内容只有标题、摘要/净化正文、候选分类、来源名；不送 URL、评分、阈值、密钥与原始 HTML。
+**数据边界**：公开报告只允许出现 `ai_summary`、`ai_summary_kind`、`digest`，以及**待复核条目的精简 `ai_review`**（仅 `verdict` / `reason` / `confidence`，页面标「AI 审核建议 · 仅供参考」）；登录用户可在建议块旁点「采纳 / 忽略」，经 `POST /api/ai_feedback` 只追加写 `data/state/ai_feedback.jsonl`，未登录只读、不显示按钮。完整 `evidence` / `risk` 与 `ai_category`、`content_quality`、`dedup_ai` 只写 `classified_items.json` 与后台状态，绝不进 `reports/`。分类复核在置信度达标时可直接改 `category` 字段，原值保留在 `category_before_ai`。发给模型的内容只有标题、摘要/净化正文、候选分类、来源名；不送 URL、评分、阈值、密钥与原始 HTML。
 
 **成本与预算**：按 DeepSeek 2026-12-14 定价、空闲时段、缓存未命中和 1.15 余量估算，六项全开约 **¥0.65/天**；`ai.daily_budget_yuan` 是硬上限（默认 ¥3），达到 80% 后台标黄，100% 自动停 AI、管道继续。结果按「任务 + 提示词版本 + 模型 + 内容哈希」缓存 30 天，`--skip-fetch` 重跑几乎全部命中。
 
-**启用方式**：在后台「🔑 接口与密钥」页填写 DeepSeek API Key 与 API 地址（也可写 `.env`），在「AI 辅助」页把 `ai.enabled` 改为 `true`，先保持 `shadow_mode=true` 跑样本；**密钥只写 `config/secrets.json`（后台页面负责写入）或 `.env`，绝不写进 `settings.json`**。后台保存的密钥优先于 `.env` 同名变量。
+**运行账本**：每次管道结束把六项任务的候选/调用/采纳（含分类改动数）/回退/失败、本轮花费、耗时、提示词版本与错误摘要汇成一份账本，写入 `data/state/ai_run_latest.json`；`data/state/ai_runs.jsonl` 保留最近 90 次。后台「AI 辅助」页顶部直接展示本次运行、近 7 次与异常，接口 `GET /api/config/ai_run_report` 只读。账本写入失败不影响日报。
 
-### 效果对比（后台「🧪 效果对比」）
+**启用方式**：在后台「🔑 接口与密钥」页填写 DeepSeek API Key 与 API 地址（也可写 `.env`），在「AI 辅助」页把 `ai.enabled` 改为 `true` 即可；**密钥只写 `config/secrets.json`（后台页面负责写入）或 `.env`，绝不写进 `settings.json`**。后台保存的密钥优先于 `.env` 同名变量。
 
-用来回答「AI 摘要到底比规则摘要好吗」：页面从 `data/classified_items.json` 取出可对比条目，把**规则摘要**和 **AI 摘要**并排显示，附原文证据句与可展开的正文片段，由人工逐条打分。
-
-- **两种模式都覆盖**：影子模式读取 `ai_summary_shadow.summary`（规则侧取 `ai_summary` 或 `summary`）；生效模式读取 `ai_summary`，规则侧取 `ai_summary_extractive`。两边相同或缺失的条目不展示。
-- **四档评价**：AI 更好 / 规则更好 / 差不多 / 有事实错误。评价写入 `data/state/ai_feedback.jsonl`（`task: summary_compare`，可选 `edition`），只追加不改写；同一篇改选按**最新一次**计入统计。
-- **统计口径**：AI 胜率 = AI 更好 ÷（AI 更好 + 规则更好）；事实错误率 = 有事实错误 ÷ 已评价条目数；另显示可对比条目、已评/未评、影子/生效条目数与今日 AI 用量。筛选支持「只看未评价 / 只看已评价 / 只看有事实错误」。
-- **接口**：`GET /api/config/ai_compare` 只读组装对比数据；评分复用 `POST /api/config/ai_feedback`（action 为 `summary_ai` / `summary_rule` / `summary_same` / `summary_fact`）。两个接口都只在管理后台开放，公网 8093 的 `public_only` 路由会拦截。
-- **用法建议**：影子期先积累 30–50 条评价，重点看「有事实错误」；AI 胜率稳定高于 50% 且事实错误为 0 后，再把 `tasks.summary` 从 `shadow` 切到 `on`，切后继续用同一页对比生效结果。
+**提示词在线编辑**：后台「AI 辅助」页的「✍️ 任务提示词」卡片可分别编辑六项任务的系统提示词；保存后下一次 AI 调用即生效，该任务版本自动 +1（缓存键含版本，旧结果自动失效），并可一键回滚上一版。覆盖值存 `data/state/ai_prompts.json`（不随部署包覆盖）；代码默认值仍在 `pipeline/ai/prompts.py`，删除该文件即全部回到默认。
 
 ### 评分机制
 
@@ -766,11 +760,11 @@ python scripts/report_diff.py compare `
 | `daily_budget_yuan` | `3.0` | 当日硬上限；调用前预占、调用后按实际结算 |
 | `max_input_chars` | `8000` | 单篇正文截断上限 |
 | `cache_ttl_days` | `30` | 结果缓存有效期；0 表示不读缓存 |
-| `shadow_mode` | `true` | 全局影子开关；打开时所有 `on` 都按 `shadow` 执行 |
-| `tasks` | 六项均 `shadow` | 六项任务各自 `off` / `shadow` / `on` |
+| `tasks` | 六项均 `on` | 六项任务各自 `off` / `on`；旧配置里的 `shadow` 会被自动当作 `on` |
 | `thresholds.review_min/max` | `50` / `85` | 灰区二审分数带 |
 | `thresholds.summary_min/max_chars` | `120` / `280` | AI 摘要长度目标 |
 | `thresholds.quality_mark_below` | `70` | 正文质检低于此分进后台抽查队列 |
+| `thresholds.category_min_confidence` | `0.75` | 分类复核自动改分类所需置信度 |
 | `thresholds.dedup_auto_merge` | `0.9` | 自动合并所需置信度 |
 | `thresholds.dedup_max_pairs` | `150` | 每日最多比较的边界对数 |
 
@@ -920,7 +914,7 @@ python scripts/dedup_report.py
 
 - 不要直接运行 `pipeline/utils/scraper.py` 或 `pipeline/orchestrator.py` — 始终通过 `app.py` 入口
 - **任何密钥都不得写入 `config/` 下除 `secrets.json` 外的配置文件，也不得提交进版本库** — 翻译/AI/可选 API 密钥统一在后台「🔑 接口与密钥」页填写，落 `config/secrets.json`；`.env` 仍兼容
-- AI 意见（`ai_review` / `ai_category` / `content_quality` / `dedup_ai`）只能进后台，不得写入 `reports/`；AI 失败必须回退规则结果
+- AI 意见（`ai_category` / `content_quality` / `dedup_ai`）只能进后台，不得写入 `reports/`；待复核条目的精简 `ai_review` 是唯一例外，且报告页只能读、反馈写 `data/state/ai_feedback.jsonl`；AI 失败必须回退规则结果
 - 评分阈值（stage1: 30, stage2: 80）改动需谨慎，影响报告条数质量
 - `config/source_config.yaml` 中 `enabled: false` 的信源不要删除，留作记录
 - `templates/weekly_report.html` 中的 `<!--DETAIL_PANEL_START-->` / `<!--DETAIL_PANEL_END-->` 是历史移动版转换标记；单 HTML 后窄屏由 CSS 隐藏详情栏，保留不影响渲染，不要删除
@@ -934,4 +928,4 @@ python scripts/dedup_report.py
 - [设计文档](docs/superpowers/specs/2026-06-22-security-weekly-report-design.md) — 分类体系、标签维度、布局规范
 - [API 采集设计](docs/superpowers/specs/2026-06-30-api-collector-design.md) — API 采集通道设计
 - [架构精简阶段 0：安全网与准入条件](docs/architecture-slimming-phase0.md) — 冻结样本、报告对比、确定性重放与阶段 1 门禁
-- [AI 增强段运维手册](docs/ai_sidecar.md) — 六项能力、启用/影子/回退、费用与数据边界
+- [AI 增强段运维手册](docs/ai_sidecar.md) — 六项能力、分级生效/回退、费用与数据边界

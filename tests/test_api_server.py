@@ -81,8 +81,11 @@ class APIServerTest(unittest.TestCase):
             self.assertEqual(status, 200)
             status, _ = _get(port, "/api/annotations")
             self.assertEqual(status, 200)
+            status, _ = _get(port, "/api/ai_feedback")
+            self.assertEqual(status, 200)
 
             for blocked in ("/api/config/sources", "/api/config/settings",
+                            "/api/config/ai_compare", "/api/config/ai_review",
                             "/api/pipeline/status", "/config.html",
                             "/reports/Security_Reports.html"):
                 status, _ = _get(port, blocked)
@@ -101,6 +104,31 @@ class APIServerTest(unittest.TestCase):
             self.assertIn("- name:", payload.get("yaml", ""))
         finally:
             server.close()
+
+
+class AIFeedbackReadTest(unittest.TestCase):
+    def test_latest_action_per_item(self):
+        import tempfile
+        sys.path.insert(0, str(ROOT / "server"))
+        import config_server
+        with tempfile.TemporaryDirectory() as td:
+            path = Path(td) / "ai_feedback.jsonl"
+            path.write_text("\n".join([
+                json.dumps({"item_id": "a", "action": "accept"}),
+                json.dumps({"item_id": "a", "action": "ignore"}),
+                json.dumps({"item_id": "b", "action": "ignore"}),
+                json.dumps({"item_id": "b", "action": "ai_better"}),
+                "not-json",
+            ]) + "\n", encoding="utf-8")
+            got = config_server._ai_feedback_latest(path)
+        self.assertEqual(got["a"]["action"], "ignore")
+        self.assertEqual(got["b"]["action"], "ignore")
+        self.assertNotIn("ai_better", {x["action"] for x in got.values()})
+
+    def test_missing_file_is_empty(self):
+        sys.path.insert(0, str(ROOT / "server"))
+        import config_server
+        self.assertEqual(config_server._ai_feedback_latest(Path("no-such-file.jsonl")), {})
 
 
 if __name__ == "__main__":

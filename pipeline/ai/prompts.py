@@ -2,19 +2,26 @@
 
 提示词版本参与缓存键；改动提示词必须提升版本，避免复用旧结果。
 所有任务都要求 JSON 对象，正文只作为 user 消息中的数据块。
+
+2026-12-17 起支持后台在线编辑：覆盖值存 ``data/state/ai_prompts.json``，
+每次保存/回滚只提升该任务的版本号，缓存键随之变化，下一次 AI 调用即生效。
 """
 
 from __future__ import annotations
 
+import json
+from datetime import datetime
+
+from pipeline.utils import PROJECT_ROOT, atomic_write
+
+# 基础版本号：未被后台覆盖的任务沿用它；被覆盖的任务在缓存键里拼上
+# ``+<task>.<n>``，这样单任务改提示词不会影响其他任务的缓存。
 PROMPT_VERSION = "2026-12-16.1"
-PROMPT_VERSIONS = {
-    "summary": PROMPT_VERSION,
-    "digest": PROMPT_VERSION,
-    "review": PROMPT_VERSION,
-    "category": PROMPT_VERSION,
-    "quality": PROMPT_VERSION,
-    "dedup": PROMPT_VERSION,
-}
+PROMPT_STORE_PATH = PROJECT_ROOT / "data" / "state" / "ai_prompts.json"
+PROMPT_SCHEMA = 1
+PROMPT_MIN_CHARS = 20
+PROMPT_MAX_CHARS = 20000
+TASK_NAMES = ("summary", "digest", "review", "category", "quality", "dedup")
 
 _COMMON = (
     "你是 SecurityInfo 网络安全日报的中文编辑助手。"
@@ -24,7 +31,7 @@ _COMMON = (
     "只输出一个合法 JSON 对象，不要 Markdown 代码块，不要解释性文字。"
 )
 
-SYSTEM_PROMPTS = {
+DEFAULT_SYSTEM_PROMPTS = {
     "summary": _COMMON + (
         "任务：把文章改写成 150–280 字的中文摘要。要求："
         "1) 用完整句子，先讲发生了什么，再讲为什么重要；"
@@ -71,6 +78,134 @@ SYSTEM_PROMPTS = {
         "\"representative\":\"A或B\"}。"
     ),
 }
+
+
+def _load_store() -> dict:
+    """读取提示词覆盖值；文件缺失/损坏时退回全默认，不影响管道。"""
+    try:
+        raw = json.loads(PROMPT_STORE_PATH.read_text(encoding="utf-8"))
+    except (OSError, ValueError, TypeError):
+        return {"schema": PROMPT_SCHEMA, "tasks": {}}
+    if not isinstance(raw, dict) or not isinstance(raw.get("tasks"), dict):
+        return {"schema": PROMPT_SCHEMA, "tasks": {}}
+    return raw
+
+
+def _task_record(task: str) -> dict:
+    rec = _load_store().get("tasks", {}).get(task)
+    if isinstance(rec, dict) and isinstance(rec.get("prompt"), str) and rec["prompt"].strip():
+        return rec
+    return {}
+
+
+def get_system_prompt(task: str) -> str:
+    """返回当前生效的系统提示词（后台覆盖值优先于代码默认值）。"""
+    if task not in DEFAULT_SYSTEM_PROMPTS:
+        raise KeyError(f"unknown AI task: {task}")
+    rec = _task_record(task)
+    return rec["prompt"] if rec else DEFAULT_SYSTEM_PROMPTS[task]
+
+
+def get_prompt_version(task: str) -> str:
+    """返回参与缓存键的版本文本；后台改过一次就与默认版不同。"""
+    rec = _task_record(task)
+    if not rec:
+        return PROMPT_VERSION
+    try:
+        n = int(rec.get("version") or 1)
+    except (TypeError, ValueError):
+        n = 1
+    return f"{PROMPT_VERSION}+{task}.{n}"
+
+
+def _task_public(task: str, store: dict) -> dict:
+    default = DEFAULT_SYSTEM_PROMPTS[task]
+    rec = store.get("tasks", {}).get(task)
+    if not isinstance(rec, dict) or not isinstance(rec.get("prompt"), str):
+        rec = {}
+    prompt = rec.get("prompt") or default
+    try:
+        version = int(rec.get("version") or 0)
+    except (TypeError, ValueError):
+        version = 0
+    previous = rec.get("previous_prompt")
+    try:
+        previous_version = int(rec.get("previous_version") or 0)
+    except (TypeError, ValueError):
+        previous_version = 0
+    return {
+        "task": task,
+        "prompt": prompt,
+        "version": version,
+        "is_default": prompt == default,
+        "has_previous": isinstance(previous, str) and bool(previous.strip()),
+        "previous_prompt": previous if isinstance(previous, str) else "",
+        "previous_version": previous_version,
+        "updated_at": str(rec.get("updated_at") or ""),
+    }
+
+
+def prompt_admin_payload() -> dict:
+    """后台提示词页数据：六个任务的当前文本、版本与上一版是否存在。"""
+    store = _load_store()
+    return {
+        "tasks": [_task_public(task, store) for task in TASK_NAMES],
+        "store_path": "data/state/ai_prompts.json",
+        "schema": store.get("schema", PROMPT_SCHEMA),
+        "updated_at": str(store.get("updated_at") or ""),
+    }
+
+
+def _write_store(store: dict):
+    store["schema"] = PROMPT_SCHEMA
+    store["updated_at"] = datetime.now().isoformat(timespec="seconds")
+    atomic_write(PROMPT_STORE_PATH, store, indent=2)
+
+
+def save_prompt(task: str, prompt: str) -> dict:
+    """保存一条提示词：版本 +1、旧文本存为 previous，返回新的公开结构。
+
+    文本未变化时不提升版本，避免无意义地让缓存全部失效。
+    """
+    if task not in TASK_NAMES:
+        raise ValueError("未知的 AI 任务")
+    text = str(prompt or "").strip()
+    if len(text) < PROMPT_MIN_CHARS:
+        raise ValueError(f"提示词至少 {PROMPT_MIN_CHARS} 字")
+    if len(text) > PROMPT_MAX_CHARS:
+        raise ValueError(f"提示词不能超过 {PROMPT_MAX_CHARS} 字")
+    store = _load_store()
+    current = _task_public(task, store)
+    if text == current["prompt"]:
+        return current
+    store.setdefault("tasks", {})[task] = {
+        "version": int(current["version"]) + 1,
+        "prompt": text,
+        "previous_prompt": current["prompt"],
+        "previous_version": int(current["version"]),
+        "updated_at": datetime.now().isoformat(timespec="seconds"),
+    }
+    _write_store(store)
+    return _task_public(task, _load_store())
+
+
+def rollback_prompt(task: str) -> dict:
+    """回滚到上一版；回滚本身也提升版本，保证旧缓存不复用。"""
+    if task not in TASK_NAMES:
+        raise ValueError("未知的 AI 任务")
+    store = _load_store()
+    current = _task_public(task, store)
+    if not current["has_previous"]:
+        raise ValueError("该任务还没有上一版可回滚")
+    store.setdefault("tasks", {})[task] = {
+        "version": int(current["version"]) + 1,
+        "prompt": current["previous_prompt"],
+        "previous_prompt": current["prompt"],
+        "previous_version": int(current["version"]),
+        "updated_at": datetime.now().isoformat(timespec="seconds"),
+    }
+    _write_store(store)
+    return _task_public(task, _load_store())
 
 
 def build_user_prompt(task: str, payload: dict) -> str:

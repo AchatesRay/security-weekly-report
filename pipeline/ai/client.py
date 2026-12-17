@@ -14,7 +14,7 @@ import httpx
 from . import audit, budget
 from .cache import AICache, cache_key
 from .config import effective_mode
-from .prompts import PROMPT_VERSIONS, SYSTEM_PROMPTS, build_user_prompt
+from .prompts import build_user_prompt, get_prompt_version, get_system_prompt
 from .schemas import parse_json_object
 
 
@@ -92,9 +92,10 @@ def chat_json(task: str, payload: dict, *, max_tokens: int = 600,
 
     cache = cache or AICache()
     ledger = ledger or budget.BudgetLedger()
-    system = SYSTEM_PROMPTS[task]
+    system = get_system_prompt(task)
     user = build_user_prompt(task, payload)
-    key = cache_key(task, PROMPT_VERSIONS[task], cfg["model"],
+    prompt_version = get_prompt_version(task)
+    key = cache_key(task, prompt_version, cfg["model"],
                     {"system": system, "user": user})
 
     cached = cache.get(key, int(cfg.get("cache_ttl_days", 30)))
@@ -179,7 +180,7 @@ def chat_json(task: str, payload: dict, *, max_tokens: int = 600,
     cache.set(key, parsed)
     audit.append({"event": "call", "task": task, "mode": mode,
                   "model": data.get("model") or cfg["model"],
-                  "prompt_version": PROMPT_VERSIONS[task],
+                  "prompt_version": prompt_version,
                   "elapsed": elapsed, "input_tokens": in_tokens,
                   "output_tokens": out_tokens, "cache_hit_tokens": hit,
                   "cost_yuan": cost, "item_ids": item_ids or [],

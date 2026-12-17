@@ -2,7 +2,7 @@
 
 设计约束：
 - 任何一项失败都只记录错误，不向管道抛异常；
-- 只有任务模式为 ``on`` 时才改报告可见字段，``shadow`` 只写候选字段；
+- 任务只有 on/off 两态；影子模式已取消，on 即按分级规则生效或给建议；
 - 二审、分类、质检、去重意见只写后台字段，不直接改收录结论/分类；
 - 去重是唯一例外：``on`` 且置信度 ≥ 阈值时才合并，且保留合并记录。
 """
@@ -23,7 +23,7 @@ from . import audit
 from .budget import BudgetLedger
 from .client import AIError, chat_json
 from .config import TASK_LABELS, effective_mode, load_ai_config
-from .prompts import PROMPT_VERSION
+from .prompts import get_prompt_version
 from .schemas import (validate_categories, validate_dedup, validate_digest,
                       validate_quality, validate_review, validate_summary)
 from .status import write_status
@@ -48,6 +48,21 @@ def _categories() -> list[str]:
     if not isinstance(rows, list):
         return []
     return [str(x.get("name")) for x in rows if isinstance(x, dict) and x.get("name")]
+
+
+def _hidden_categories() -> set[str]:
+    """报告页不展示的分类（如 ⑦ 产业与商业动态）。
+
+    AI 把条目改到隐藏分类等于让它从报告消失，风险高于“改版面分组”，
+    因此分类复核不许把条目移入这些分类。
+    """
+    data = _load_json(CATEGORIES_PATH, {})
+    rows = data.get("categories") if isinstance(data, dict) else data
+    if not isinstance(rows, list):
+        return set()
+    return {str(x.get("name")) for x in rows
+            if isinstance(x, dict) and x.get("name")
+            and x.get("report_visible") is False}
 
 
 def _rolling_first_seen() -> dict[str, str]:
@@ -168,7 +183,7 @@ def _summary_one(item: dict, cfg: dict) -> dict:
     if result is None:
         raise AIError("任务关闭或预算不足")
     checked = validate_summary(result, source, min_chars, max_chars)
-    checked["prompt_version"] = PROMPT_VERSION
+    checked["prompt_version"] = get_prompt_version("summary")
     return checked
 
 
@@ -178,8 +193,7 @@ def rewrite_summaries(items: list[dict], cfg: dict | None = None,
     cfg = cfg or load_ai_config()
     mode = effective_mode(cfg, "summary")
     stats = {"task": "summary", "mode": mode, "candidates": 0,
-             "called": 0, "applied": 0, "shadow": 0,
-             "failed": 0, "errors": []}
+             "called": 0, "applied": 0, "failed": 0, "errors": []}
     if not cfg.get("enabled") or mode == "off" or not cfg.get("api_key"):
         return stats
 
@@ -207,17 +221,12 @@ def rewrite_summaries(items: list[dict], cfg: dict | None = None,
     stats["errors"] = errors[:10]
     for row in results:
         item, checked = row["item"], row["result"]
-        if mode == "on":
-            item["ai_summary_extractive"] = item.get("ai_summary") or ""
-            item["ai_summary"] = checked["summary"]
-            item["ai_summary_kind"] = "ai_rewrite"
-            item["ai_summary_evidence"] = checked["evidence"]
-            item["ai_summary_confidence"] = checked["confidence"]
-            stats["applied"] += 1
-        else:
-            item["ai_summary_shadow"] = checked
-            item["ai_summary_shadow_kind"] = "ai_rewrite"
-            stats["shadow"] += 1
+        item["ai_summary_extractive"] = item.get("ai_summary") or ""
+        item["ai_summary"] = checked["summary"]
+        item["ai_summary_kind"] = "ai_rewrite"
+        item["ai_summary_evidence"] = checked["evidence"]
+        item["ai_summary_confidence"] = checked["confidence"]
+        stats["applied"] += 1
     write_status({"summary": stats})
     return stats
 
@@ -225,18 +234,25 @@ def rewrite_summaries(items: list[dict], cfg: dict | None = None,
 # ────────────────────────────── 日报综述 ──────────────────────────────
 
 def build_digest(items: list[dict], edition: str,
-                 cfg: dict | None = None) -> dict | None:
+                 cfg: dict | None = None,
+                 stats_out: dict | None = None) -> dict | None:
     cfg = cfg or load_ai_config()
     mode = effective_mode(cfg, "digest")
     stats = {"task": "digest", "mode": mode, "called": 0,
-             "applied": 0, "shadow": 0, "failed": 0, "errors": []}
+             "applied": 0, "failed": 0, "errors": []}
+
+    def _done(result: dict | None) -> dict | None:
+        if stats_out is not None:
+            stats_out.update(stats)
+        return result
+
     if not cfg.get("enabled") or mode == "off" or not cfg.get("api_key"):
-        return None
+        return _done(None)
 
     accepted = [x for x in items if x.get("filter_decision") == "accepted"
                 and x.get("item_id")]
     if not accepted:
-        return None
+        return _done(None)
     payload = {
         "edition": edition,
         "items": [
@@ -256,20 +272,15 @@ def build_digest(items: list[dict], edition: str,
         digest = validate_digest(raw, accepted)
         digest["generated_at"] = datetime.now().isoformat(timespec="seconds")
         digest["mode"] = mode
-        if mode == "on":
-            atomic_write(AI_DIR / f"digest_{edition}.json", digest)
-            stats["applied"] = 1
-            write_status({"digest": stats})
-            return digest
-        atomic_write(AI_DIR / f"digest_shadow_{edition}.json", digest)
-        stats["shadow"] = 1
+        atomic_write(AI_DIR / f"digest_{edition}.json", digest)
+        stats["applied"] = 1
         write_status({"digest": stats})
-        return None
+        return _done(digest)
     except Exception as exc:  # noqa: BLE001 — 综述失败整块隐藏
         stats["failed"] = 1
         stats["errors"] = [f"{type(exc).__name__}: {exc}"[:240]]
         write_status({"digest": stats})
-        return None
+        return _done(None)
 
 
 # ────────────────────────────── 灰区二审 ──────────────────────────────
@@ -290,7 +301,7 @@ def _review_one(item: dict, cfg: dict) -> dict:
     if result is None:
         raise AIError("任务关闭或预算不足")
     checked = validate_review(result, source)
-    checked["prompt_version"] = PROMPT_VERSION
+    checked["prompt_version"] = get_prompt_version("review")
     return checked
 
 
@@ -351,8 +362,12 @@ def run_categories(items: list[dict], cfg: dict) -> dict:
     allowed = _categories()
     candidates = [x for x in items if x.get("filter_decision") in ("accepted", "review")
                   and x.get("item_id")][:250]
+    thresholds = cfg.get("thresholds") or {}
+    min_conf = float(thresholds.get("category_min_confidence", 0.75))
+    hidden = _hidden_categories()
     stats = {"task": "category", "mode": mode, "candidates": len(candidates),
-             "called": 0, "applied": 0, "failed": 0, "errors": []}
+             "called": 0, "applied": 0, "changed": 0,
+             "failed": 0, "errors": []}
     if mode == "off" or not allowed or not candidates:
         return stats
     batches = [candidates[i:i + 20] for i in range(0, len(candidates), 20)]
@@ -370,12 +385,25 @@ def run_categories(items: list[dict], cfg: dict) -> dict:
             item = by_id.get(row["id"])
             if not item:
                 continue
+            current = item.get("category")
+            suggested = row["category"]
+            confident = float(row["confidence"] or 0) >= min_conf
+            blocked = "hidden_category" if suggested in hidden else ""
+            applied = bool(confident and suggested and suggested != current
+                           and not blocked)
             item["ai_category"] = {
-                "category": row["category"], "confidence": row["confidence"],
+                "category": suggested, "confidence": row["confidence"],
                 "reason": row["reason"], "mode": mode,
-                "agrees": row["category"] == item.get("category"),
-                "prompt_version": PROMPT_VERSION,
+                "agrees": suggested == current,
+                "applied": applied, "threshold": min_conf,
+                "blocked_reason": blocked,
+                "prompt_version": get_prompt_version("category"),
             }
+            if applied:
+                if "category_before_ai" not in item:
+                    item["category_before_ai"] = current
+                item["category"] = suggested
+                stats["changed"] += 1
             stats["applied"] += 1
     stats["failed"] = failed
     return stats
@@ -397,7 +425,7 @@ def _quality_one(item: dict, cfg: dict) -> dict:
     if raw is None:
         raise AIError("任务关闭或预算不足")
     checked = validate_quality(raw)
-    checked["prompt_version"] = PROMPT_VERSION
+    checked["prompt_version"] = get_prompt_version("quality")
     return checked
 
 
@@ -474,7 +502,7 @@ def _dedup_one(pair, cfg: dict) -> dict:
     if raw is None:
         raise AIError("任务关闭或预算不足")
     checked = validate_dedup(raw)
-    checked["prompt_version"] = PROMPT_VERSION
+    checked["prompt_version"] = get_prompt_version("dedup")
     checked["distance"] = distance
     return checked
 
@@ -532,7 +560,7 @@ def run_dedup(items: list[dict], cfg: dict) -> dict:
         checked = row["result"]
         event = {"other_id": b.get("item_id"), "same_event": checked["same_event"],
                  "confidence": checked["confidence"], "reason": checked["reason"],
-                 "mode": mode, "prompt_version": PROMPT_VERSION}
+                 "mode": mode, "prompt_version": get_prompt_version("dedup")}
         a.setdefault("dedup_ai", []).append(event)
         b.setdefault("dedup_ai", []).append({
             **event, "other_id": a.get("item_id")})

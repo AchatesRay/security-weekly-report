@@ -19,13 +19,12 @@ from pipeline.ai.config import effective_mode, load_ai_config
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def _write_settings(path: Path, *, enabled=True, shadow=False, task="on"):
+def _write_settings(path: Path, *, enabled=True, task="on"):
     payload = {
         "ai": {
             "enabled": enabled,
             "model": "deepseek-flash",
             "base_url": "https://api.deepseek.com",
-            "shadow_mode": shadow,
             "tasks": {"summary": task},
             "daily_budget_yuan": 3.0,
         }
@@ -34,20 +33,32 @@ def _write_settings(path: Path, *, enabled=True, shadow=False, task="on"):
 
 
 class ConfigTest(unittest.TestCase):
-    def test_env_key_and_shadow_switch(self):
+    def test_env_key_and_task_mode(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "settings.json"
-            _write_settings(path, shadow=False)
+            _write_settings(path)
             with mock.patch.dict(os.environ, {"DEEPSEEK_API_KEY": "sk-test"}):
                 cfg = load_ai_config(path)
             self.assertTrue(cfg["enabled"])
             self.assertTrue(cfg["key_present"])
             self.assertEqual(effective_mode(cfg, "summary"), "on")
-            cfg["shadow_mode"] = True
-            self.assertEqual(effective_mode(cfg, "summary"), "shadow")
+            cfg["tasks"]["summary"] = "off"
+            self.assertEqual(effective_mode(cfg, "summary"), "off")
+
+    def test_legacy_shadow_mode_migrates_to_on(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "settings.json"
+            _write_settings(path, task="shadow")
+            cfg = load_ai_config(path)
+            self.assertEqual(cfg["tasks"]["summary"], "on")
+            self.assertEqual(effective_mode(cfg, "summary"), "on")
+            self.assertNotIn("shadow_mode", cfg)
 
     def test_disabled_by_default(self):
-        cfg = load_ai_config(ROOT / "config/settings.json")
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "settings.json"
+            path.write_text("{}", encoding="utf-8")
+            cfg = load_ai_config(path)
         self.assertFalse(cfg["enabled"])
         self.assertIn("summary", cfg["tasks"])
 
@@ -123,7 +134,7 @@ class ClientTest(unittest.TestCase):
     def test_call_then_cache_hit(self):
         with tempfile.TemporaryDirectory() as tmp:
             settings = Path(tmp) / "settings.json"
-            _write_settings(settings, shadow=False)
+            _write_settings(settings)
             with mock.patch.dict(os.environ, {"DEEPSEEK_API_KEY": "sk-test"}):
                 cfg = load_ai_config(settings)
             cache = AICache(Path(tmp) / "cache.json")
@@ -154,30 +165,12 @@ class SummaryTaskTest(unittest.TestCase):
                 "summary": "短摘要", "full_body": body, "ai_summary": "旧摘要",
                 "ai_summary_kind": "extractive"}
 
-    def _cfg(self, shadow=False):
-        return {"enabled": True, "api_key": "sk-test", "shadow_mode": shadow,
-                "tasks": {"summary": "on"}, "max_input_chars": 8000,
+    def _cfg(self, task="on"):
+        return {"enabled": True, "api_key": "sk-test",
+                "tasks": {"summary": task}, "max_input_chars": 8000,
                 "concurrency": 2,
                 "thresholds": {"summary_min_chars": 120,
                                "summary_max_chars": 280}}
-
-    def test_shadow_does_not_change_report_summary(self):
-        item = self._item()
-        summary = ("2026年12月，研究人员披露 CVE-2026-1234，影响约30%的部署，"
-                   "预计2027年修复。建议尽快排查。") * 5
-        summary = summary[:200]
-        if summary[-1] not in "。！？；":
-            summary = summary[:-1] + "。"
-        with mock.patch.object(tasks, "_rolling_first_seen", return_value={}), \
-                mock.patch.object(tasks, "chat_json", return_value={
-                    "summary": summary,
-                    "evidence": [{"quote": "研究人员披露 CVE-2026-1234"}],
-                    "confidence": 0.8}), \
-                mock.patch.object(tasks, "write_status", return_value={}):
-            stats = tasks.rewrite_summaries([item], self._cfg(shadow=True))
-        self.assertEqual(item["ai_summary"], "旧摘要")
-        self.assertIn("ai_summary_shadow", item)
-        self.assertEqual(stats["shadow"], 1)
 
     def test_on_changes_summary_and_keeps_extractive(self):
         item = self._item()
@@ -192,7 +185,7 @@ class SummaryTaskTest(unittest.TestCase):
                     "evidence": [{"quote": "研究人员披露 CVE-2026-1234"}],
                     "confidence": 0.8}), \
                 mock.patch.object(tasks, "write_status", return_value={}):
-            stats = tasks.rewrite_summaries([item], self._cfg(shadow=False))
+            stats = tasks.rewrite_summaries([item], self._cfg())
         self.assertEqual(item["ai_summary"], summary)
         self.assertEqual(item["ai_summary_kind"], "ai_rewrite")
         self.assertEqual(item["ai_summary_extractive"], "旧摘要")

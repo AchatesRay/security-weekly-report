@@ -319,6 +319,19 @@ def _run_collect_phase(record: dict, skip_fetch: bool) -> None:
     run_step(5, "提取全文并合并正文重复", _fulltext_and_dedup, record)
 
 
+def _finalize_ai_ledger(record: dict) -> None:
+    """把本轮 AI 统计落成运行账本；失败只告警，不影响日报。"""
+    try:
+        from .ai.ledger import finalize_run
+        payload = finalize_run(record)
+        if payload:
+            total = (payload.get("totals") or {}).get("cost_yuan", 0)
+            applied = (payload.get("totals") or {}).get("applied", 0)
+            print(f"[AI-LEDGER] 已记录运行账本：生效 {applied} 项，花费 ¥{total:.3f}")
+    except Exception as e:  # noqa: BLE001 — 账本永远不能影响日报
+        print(f"  [WARN] AI 运行账本写入失败（不影响日报）: {type(e).__name__}: {e}")
+
+
 def _run_ai_sidecar(record: dict) -> None:
     """AI 增强段（不编号、fail-open）：只写自有字段，失败不中止管道。"""
     try:
@@ -327,6 +340,11 @@ def _run_ai_sidecar(record: dict) -> None:
         items = json.loads(path.read_text(encoding="utf-8"))
         stats = run_sidecar(items)
         record.setdefault("audit", {})["ai"] = stats
+        try:
+            from .ai.ledger import record_stage
+            record_stage("sidecar", stats)
+        except Exception:
+            pass
         if stats.get("skipped"):
             print(f"[AI] 跳过增强段：{stats['skipped']}")
         else:
@@ -337,6 +355,12 @@ def _run_ai_sidecar(record: dict) -> None:
     except Exception as e:  # noqa: BLE001 — AI 永远不能拖垮日报
         record.setdefault("audit", {})["ai"] = {
             "enabled": False, "skipped": f"{type(e).__name__}: {e}"}
+        try:
+            from .ai.ledger import record_stage
+            record_stage("sidecar", {"enabled": False,
+                                    "skipped": f"{type(e).__name__}: {e}"})
+        except Exception:
+            pass
         print(f"[AI] 增强段异常，已回退规则结果：{type(e).__name__}: {e}")
 
 
@@ -390,6 +414,11 @@ def _run_pipeline_locked(skip_fetch: bool = False) -> bool:
         "audit": {"warnings": []},
     }
     _capture_inputs(record, "start_inputs")
+    try:
+        from .ai.ledger import begin_run
+        begin_run(record["run_id"])
+    except Exception:
+        pass
 
     print("=== 网络安全日报系统 ===")
     print(f"开始时间: {start.isoformat()}")
@@ -406,6 +435,7 @@ def _run_pipeline_locked(skip_fetch: bool = False) -> bool:
         print("  [ERROR] 评分关键词配置不可用，管道无法继续")
         record["status"] = "failed"
         record["error"] = "评分配置缺失"
+        _finalize_ai_ledger(record)
         atomic_write(DATA_DIR / "pipeline_run.json", record, indent=2)
         return False
 
@@ -459,6 +489,7 @@ def _run_pipeline_locked(skip_fetch: bool = False) -> bool:
         record["error"] = str(e)
         record["finished_at"] = datetime.now().isoformat()
         record["elapsed"] = round((datetime.now() - start).total_seconds(), 1)
+        _finalize_ai_ledger(record)
         atomic_write(DATA_DIR / "pipeline_run.json", record, indent=2)
         return False
 
@@ -471,6 +502,7 @@ def _run_pipeline_locked(skip_fetch: bool = False) -> bool:
     record["status"] = "ok"
     record["finished_at"] = datetime.now().isoformat()
     record["elapsed"] = round(elapsed, 1)
+    _finalize_ai_ledger(record)
     atomic_write(DATA_DIR / "pipeline_run.json", record, indent=2)
 
     print("报告: reports/Security_Reports.html")

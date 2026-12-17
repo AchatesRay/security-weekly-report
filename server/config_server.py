@@ -401,159 +401,37 @@ def _import_env_credentials() -> dict:
     return status
 
 
-# ── AI 摘要效果对比 ──
-# 影子模式写 ai_summary_shadow；生效模式写 ai_summary_extractive + ai_summary。
-# 后台只读展示两版摘要与证据句，人工选择写回 ai_feedback.jsonl。
-_SUMMARY_COMPARE_ACTIONS = {
-    "summary_ai": "ai_better",
-    "summary_rule": "rule_better",
-    "summary_same": "same",
-    "summary_fact": "factual_error",
-}
+def _ai_feedback_latest(path=None, limit: int = 5000) -> dict[str, dict]:
+    """读取报告页 AI 建议反馈，按条目取最新一次（accept / ignore）。
 
-
-def _summary_feedback_rows(limit: int = 5000) -> list[dict]:
-    path = _STATE_DIR / "ai_feedback.jsonl"
+    与后台摘要对比反馈共用同一个 jsonl；这里只挑报告页按钮写下的两类 action，
+    并保留最近一次，供页面回显“已采纳 / 已忽略”。
+    """
+    path = Path(path) if path else (_STATE_DIR / "ai_feedback.jsonl")
     if not path.exists():
-        return []
-    rows = []
+        return {}
+    latest: dict[str, dict] = {}
     try:
         lines = path.read_text(encoding="utf-8", errors="replace").splitlines()[-limit:]
-        for line in lines:
-            try:
-                row = json.loads(line)
-            except ValueError:
-                continue
-            if isinstance(row, dict) and row.get("action") in _SUMMARY_COMPARE_ACTIONS:
-                rows.append(row)
     except OSError:
-        return []
-    return rows
-
-
-def _summary_feedback_stats(rows: list[dict]) -> dict:
-    """按条目取最新一次评价再统计，避免同一篇反复改选被重复计数。"""
-    latest = {}
-    for row in rows:
-        item_id = str(row.get("item_id") or "")
-        if item_id:
-            latest[item_id] = row
-    counts = {"ai_better": 0, "rule_better": 0,
-              "same": 0, "factual_error": 0}
-    for row in latest.values():
-        choice = _SUMMARY_COMPARE_ACTIONS.get(str(row.get("action") or ""))
-        if choice:
-            counts[choice] += 1
-    total = sum(counts.values())
-    decided = counts["ai_better"] + counts["rule_better"]
-    return {
-        **counts,
-        "total": total,
-        "decided": decided,
-        "ai_win_rate": round(counts["ai_better"] / decided, 4) if decided else 0,
-        "factual_error_rate": round(counts["factual_error"] / total, 4) if total else 0,
-    }
-
-
-def _summary_compare_payload() -> dict:
-    raw = read_json(_DATA_DIR / "classified_items.json")
-    items = raw if isinstance(raw, list) else []
-    feedback_rows = _summary_feedback_rows()
-    latest = {}
-    for row in feedback_rows:
-        item_id = str(row.get("item_id") or "")
-        if item_id:
-            latest[item_id] = row
-
-    rows = []
-    for item in items:
-        if not isinstance(item, dict):
+        return {}
+    for line in lines:
+        try:
+            row = json.loads(line)
+        except ValueError:
             continue
-        if item.get("filter_decision") not in ("accepted", "review"):
+        if not isinstance(row, dict):
             continue
-        rule_summary = ""
-        ai_summary = ""
-        evidence = []
-        mode = ""
-        shadow = item.get("ai_summary_shadow")
-        if isinstance(shadow, dict) and isinstance(shadow.get("summary"), str):
-            ai_summary = shadow["summary"].strip()
-            rule_summary = str(item.get("ai_summary") or item.get("summary") or "").strip()
-            evidence = shadow.get("evidence") or []
-            mode = "shadow"
-        elif (item.get("ai_summary_kind") == "ai_rewrite"
-              and item.get("ai_summary_extractive")):
-            ai_summary = str(item.get("ai_summary") or "").strip()
-            rule_summary = str(item.get("ai_summary_extractive") or "").strip()
-            evidence = item.get("ai_summary_evidence") or []
-            mode = "on"
-        if not rule_summary or not ai_summary or rule_summary == ai_summary:
+        item_id = str(row.get("item_id") or "").strip()
+        action = str(row.get("action") or "").strip()
+        if not item_id or action not in ("accept", "ignore"):
             continue
-
-        quotes = []
-        for row in evidence if isinstance(evidence, list) else []:
-            if isinstance(row, dict):
-                quote = row.get("quote") or row.get("text")
-            else:
-                quote = row
-            if isinstance(quote, str) and quote.strip():
-                quotes.append(quote.strip()[:300])
-
-        item_id = str(item.get("item_id") or "")
-        fb = latest.get(item_id)
-        feedback = None
-        if fb:
-            action = str(fb.get("action") or "")
-            feedback = {"action": action,
-                        "choice": _SUMMARY_COMPARE_ACTIONS.get(action, ""),
-                        "ts": str(fb.get("ts") or "")}
-        body = (item.get("full_body") or item.get("summary") or "")
-        rows.append({
-            "item_id": item_id,
-            "title": str(item.get("title") or ""),
-            "url": str(item.get("url") or ""),
-            "source_name": str(item.get("source_name") or ""),
-            "category": str(item.get("category") or ""),
-            "confidence_score": item.get("confidence_score", 0),
-            "filter_decision": str(item.get("filter_decision") or ""),
-            "published_date": str(item.get("published_date") or ""),
-            "mode": mode,
-            "rule_summary": rule_summary,
-            "ai_summary": ai_summary,
-            "ai_confidence": (shadow.get("confidence") if mode == "shadow"
-                              else item.get("ai_summary_confidence")),
-            "evidence": quotes,
-            "article_excerpt": str(body)[:600],
-            "feedback": feedback,
-        })
-
-    rows.sort(key=lambda r: (1 if r.get("feedback") else 0,
-                             -float(r.get("confidence_score") or 0)))
-    stats = _summary_feedback_stats(feedback_rows)
-    stats.update({
-        "candidates": len(rows),
-        "rated": sum(1 for r in rows if r.get("feedback")),
-        "unrated": sum(1 for r in rows if not r.get("feedback")),
-        "shadow_mode": sum(1 for r in rows if r.get("mode") == "shadow"),
-        "on_mode": sum(1 for r in rows if r.get("mode") == "on"),
-    })
-    usage = {}
-    try:
-        from pipeline.ai.budget import usage_status
-        from pipeline.ai.config import load_ai_config
-        cfg = load_ai_config()
-        usage = usage_status(float(cfg.get("daily_budget_yuan", 3.0)))
-    except Exception:
-        pass
-    return {
-        "ok": True,
-        "items": rows[:200],
-        "count": len(rows),
-        "stats": stats,
-        "usage": usage,
-        "source": "data/classified_items.json",
-        "generated_at": datetime.now().isoformat(timespec="seconds"),
-    }
+        latest[item_id] = {
+            "action": action,
+            "ts": str(row.get("ts") or ""),
+            "edition": str(row.get("edition") or ""),
+        }
+    return latest
 
 
 _FAVORITE_PATH_RE = re.compile(r"^/api/favorites/([0-9a-f]{16})$")
@@ -692,7 +570,6 @@ _ALLOWED_SETTINGS_SPEC = {
         "daily_budget_yuan": (int, float),
         "max_input_chars": int,
         "cache_ttl_days": int,
-        "shadow_mode": bool,
         "tasks": dict,
         "thresholds": dict,
     },
@@ -738,6 +615,7 @@ def _sanitize_ai(ai: dict) -> dict:
     if not isinstance(ai, dict):
         raise ConfigValidationError("ai 必须是对象")
     clean = dict(ai)
+    clean.pop("shadow_mode", None)   # 影子模式已取消，旧配置不再保留
     provider = str(clean.get("provider") or "deepseek")
     if provider not in ("deepseek",):
         raise ConfigValidationError("ai.provider 目前只支持 deepseek")
@@ -771,8 +649,10 @@ def _sanitize_ai(ai: dict) -> dict:
             if key not in allowed:
                 continue
             mode = str(value).lower()
-            if mode not in ("off", "shadow", "on"):
-                raise ConfigValidationError(f"ai.tasks.{key} 只能是 off/shadow/on")
+            if mode == "shadow":
+                mode = "on"   # 旧配置兼容：影子模式已取消
+            if mode not in ("off", "on"):
+                raise ConfigValidationError(f"ai.tasks.{key} 只能是 off/on")
             clean_tasks[key] = mode
         clean["tasks"] = clean_tasks
     thresholds = clean.get("thresholds")
@@ -783,6 +663,7 @@ def _sanitize_ai(ai: dict) -> dict:
                   "summary_min_chars": (50, 1000),
                   "summary_max_chars": (50, 1000),
                   "quality_mark_below": (0, 100),
+                  "category_min_confidence": (0, 1),
                   "dedup_auto_merge": (0, 1),
                   "dedup_max_pairs": (0, 500)}
         clean_thresholds = {}
@@ -1080,6 +961,7 @@ class ConfigHandler(http.server.SimpleHTTPRequestHandler):
     PUBLIC_GET_EXACT = frozenset({
         "/bookmarks", "/api/favorites", "/api/favorites/export",
         "/api/annotations", "/api/annotations/export", "/favicon.ico",
+        "/api/ai_feedback",
     })
     PUBLIC_GET_PREFIXES = ("/api/favorites/assets/",)
 
@@ -1242,7 +1124,7 @@ class ConfigHandler(http.server.SimpleHTTPRequestHandler):
         if method in ("PUT", "DELETE"):
             return bool(_favorite_id_from_path(path))
         if method == "POST":
-            return path in ("/api/favorites", "/api/annotations")
+            return path in ("/api/favorites", "/api/annotations", "/api/ai_feedback")
         return False
 
     def send_head(self):
@@ -1382,10 +1264,14 @@ class ConfigHandler(http.server.SimpleHTTPRequestHandler):
             return self._get_translation_status()
         elif path == "/api/config/ai_status":
             return self._get_ai_status()
-        elif path == "/api/config/ai_review":
-            return self._get_ai_review()
-        elif path == "/api/config/ai_compare":
-            return self._get_ai_compare()
+        elif path == "/api/config/ai_run_report":
+            return self._get_ai_run_report()
+        elif path == "/api/config/ai_prompts":
+            return self._get_ai_prompts()
+
+        # ── 报告页 AI 建议反馈（只读回显；写接口在 POST）──
+        if path == "/api/ai_feedback":
+            return self._get_ai_feedback()
 
         # ── 选文标注 API（只读列表 + 导出；写接口在 POST）──
         if path == "/api/annotations":
@@ -1403,6 +1289,11 @@ class ConfigHandler(http.server.SimpleHTTPRequestHandler):
         favorite_id = _favorite_id_from_path(path)
         if favorite_id:
             return self._get_favorite(favorite_id)
+
+        # 未知 API 一律 404，不落到静态文件目录
+        if path.startswith("/api/"):
+            send_json(self, {"error": "Not found"}, 404)
+            return
 
         # ── favicon.ico ──
         if path == "/favicon.ico":
@@ -1428,6 +1319,8 @@ class ConfigHandler(http.server.SimpleHTTPRequestHandler):
             return self._put_credentials()
         elif path == "/api/config/category_order":
             return self._put_category_order()
+        elif path == "/api/config/ai_prompts":
+            return self._put_ai_prompts()
 
         favorite_id = _favorite_id_from_path(path)
         if favorite_id:
@@ -1448,12 +1341,16 @@ class ConfigHandler(http.server.SimpleHTTPRequestHandler):
             return self._post_favorite()
         if path == "/api/annotations":
             return self._post_annotation()
+        if path == "/api/ai_feedback":
+            return self._post_ai_feedback()
         if path == "/api/config/ai_feedback":
             return self._post_ai_feedback()
         if path == "/api/config/credentials/import_env":
             return self._post_import_env_credentials()
         if path == "/api/config/ai_test":
             return self._post_ai_test()
+        if path == "/api/config/ai_prompts/rollback":
+            return self._post_ai_prompt_rollback()
 
         send_json(self, {"error": "Not found"}, 404)
 
@@ -1597,42 +1494,49 @@ class ConfigHandler(http.server.SimpleHTTPRequestHandler):
         from pipeline.ai.status import public_status
         send_json(self, {"ok": True, **public_status()})
 
-    def _get_ai_compare(self):
-        send_json(self, _summary_compare_payload())
+    def _get_ai_run_report(self):
+        """AI 运行账本（只读）：最近一次、近 N 次流水与进行中快照。"""
+        from pipeline.ai.ledger import read_report
+        send_json(self, {"ok": True, **read_report(7)})
 
-    def _get_ai_review(self):
-        """AI 辅助队列：只返回带 AI 意见的条目，供后台人工确认。"""
-        items = read_json(_DATA_DIR / "classified_items.json") or []
-        rows = []
-        for item in items if isinstance(items, list) else []:
-            if not isinstance(item, dict):
-                continue
-            if not any(k in item for k in (
-                    "ai_review", "ai_category", "content_quality", "dedup_ai")):
-                continue
-            rows.append({
-                "item_id": item.get("item_id", ""),
-                "title": item.get("title", ""),
-                "url": item.get("url", ""),
-                "source_name": item.get("source_name", ""),
-                "category": item.get("category", ""),
-                "confidence_score": item.get("confidence_score", 0),
-                "filter_decision": item.get("filter_decision", ""),
-                "ai_review": item.get("ai_review"),
-                "ai_category": item.get("ai_category"),
-                "content_quality": item.get("content_quality"),
-                "dedup_ai": item.get("dedup_ai"),
-            })
-        rows.sort(key=lambda x: (
-            0 if (x.get("ai_review") or {}).get("verdict") == "exclude" else 1,
-            -float(x.get("confidence_score") or 0)))
-        send_json(self, {"ok": True, "items": rows[:200], "count": len(rows)})
+    def _get_ai_prompts(self):
+        """六项任务的当前提示词、版本与上一版。"""
+        from pipeline.ai.prompts import prompt_admin_payload
+        send_json(self, {"ok": True, **prompt_admin_payload()})
+
+    def _put_ai_prompts(self):
+        from pipeline.ai.prompts import save_prompt
+        data = json.loads(read_body(self))
+        task = str(data.get("task") or "").strip()
+        try:
+            row = save_prompt(task, data.get("prompt"))
+        except ValueError as exc:
+            raise ConfigValidationError(str(exc)) from exc
+        send_json(self, {"ok": True, "task": row,
+                         "version": row["version"],
+                         "changed": True})
+
+    def _post_ai_prompt_rollback(self):
+        from pipeline.ai.prompts import rollback_prompt
+        data = json.loads(read_body(self))
+        task = str(data.get("task") or "").strip()
+        try:
+            row = rollback_prompt(task)
+        except ValueError as exc:
+            raise ConfigValidationError(str(exc)) from exc
+        send_json(self, {"ok": True, "task": row,
+                         "version": row["version"],
+                         "rolled_back": True})
+
+    def _get_ai_feedback(self):
+        items = _ai_feedback_latest()
+        send_json(self, {"ok": True, "items": items, "count": len(items)})
 
     def _post_ai_feedback(self):
         data = json.loads(read_body(self))
         item_id = str(data.get("item_id") or "").strip()
         action = str(data.get("action") or "").strip()
-        allowed = {"accept", "ignore", "needs_fix", *_SUMMARY_COMPARE_ACTIONS}
+        allowed = {"accept", "ignore", "needs_fix"}
         if not item_id or action not in allowed:
             raise ConfigValidationError("item_id/action 非法")
         row = {"ts": datetime.now().isoformat(timespec="seconds"),
@@ -1641,8 +1545,12 @@ class ConfigHandler(http.server.SimpleHTTPRequestHandler):
         edition = str(data.get("edition") or "").strip()
         if edition:
             row["edition"] = edition[:40]
-        if action in _SUMMARY_COMPARE_ACTIONS:
-            row["task"] = "summary_compare"
+        ai_verdict = str(data.get("ai_verdict") or "").strip()
+        if ai_verdict in ("include", "exclude", "uncertain"):
+            row["ai_verdict"] = ai_verdict
+        source = str(data.get("source") or "").strip()
+        if source:
+            row["source"] = source[:40]
         path = _STATE_DIR / "ai_feedback.jsonl"
         path.parent.mkdir(parents=True, exist_ok=True)
         with open(path, "a", encoding="utf-8") as f:

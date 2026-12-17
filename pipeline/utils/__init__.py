@@ -50,6 +50,10 @@ AI_USAGE_PATH = STATE_DIR / "ai_usage.json"
 AI_AUDIT_PATH = STATE_DIR / "ai_audit.jsonl"
 AI_FEEDBACK_PATH = STATE_DIR / "ai_feedback.jsonl"
 AI_STATUS_PATH = STATE_DIR / "ai_status.json"
+# 运行账本：当前一轮的进行中快照、最近一次完成记录、历史流水。
+AI_RUN_CURRENT_PATH = STATE_DIR / "ai_run_current.json"
+AI_RUN_LATEST_PATH = STATE_DIR / "ai_run_latest.json"
+AI_RUNS_PATH = STATE_DIR / "ai_runs.jsonl"
 AI_DIR = STATE_DIR / "ai"
 
 

@@ -535,11 +535,22 @@ def process(items: list[dict]) -> list[dict]:
     try:
         from ..ai.tasks import rewrite_summaries
         ai_stats = rewrite_summaries(items)
+        try:
+            from ..ai.ledger import record_stage
+            record_stage("summary", ai_stats)
+        except Exception:
+            pass
         if ai_stats.get("mode") != "off":
             print(f"[AI-SUMMARY] 候选 {ai_stats.get('candidates', 0)} 条，"
-                  f"生效 {ai_stats.get('applied', 0)}，影子 {ai_stats.get('shadow', 0)}，"
+                  f"生效 {ai_stats.get('applied', 0)}，"
                   f"失败 {ai_stats.get('failed', 0)}")
     except Exception as e:  # noqa: BLE001 — AI 失败不能影响摘要步骤
+        try:
+            from ..ai.ledger import record_stage
+            record_stage("summary", {"task": "summary", "failed": 1,
+                                    "errors": [f"{type(e).__name__}: {e}"[:200]]})
+        except Exception:
+            pass
         print(f"[AI-SUMMARY] 已回退抽取式摘要：{type(e).__name__}: {e}")
     return items
 

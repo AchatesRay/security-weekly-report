@@ -23,7 +23,7 @@ TASK_LABELS = {
     "dedup": "同事件去重",
 }
 
-DEFAULT_TASKS = {name: "shadow" for name in TASK_NAMES}
+DEFAULT_TASKS = {name: "on" for name in TASK_NAMES}
 
 DEFAULT_AI_CONFIG = {
     "enabled": False,
@@ -38,7 +38,6 @@ DEFAULT_AI_CONFIG = {
     "daily_budget_yuan": 3.0,
     "max_input_chars": 8000,
     "cache_ttl_days": 30,
-    "shadow_mode": True,
     "tasks": DEFAULT_TASKS,
     "thresholds": {
         "review_min": 50,
@@ -46,6 +45,7 @@ DEFAULT_AI_CONFIG = {
         "summary_min_chars": 120,
         "summary_max_chars": 500,
         "quality_mark_below": 70,
+        "category_min_confidence": 0.75,
         "dedup_auto_merge": 0.9,
         "dedup_max_pairs": 150,
     },
@@ -131,14 +131,16 @@ def load_ai_config(settings_path: Path | str | None = None) -> dict:
     cfg["api_key"] = _read_secret()
     cfg["key_present"] = bool(cfg["api_key"])
     cfg["enabled"] = bool(cfg.get("enabled"))
-    cfg["shadow_mode"] = bool(cfg.get("shadow_mode", True))
     cfg["thinking"] = bool(cfg.get("thinking", False))
 
     tasks = cfg.get("tasks") if isinstance(cfg.get("tasks"), dict) else {}
     clean_tasks = {}
     for name in TASK_NAMES:
         mode = str(tasks.get(name, DEFAULT_TASKS[name])).lower()
-        clean_tasks[name] = mode if mode in ("off", "shadow", "on") else "off"
+        # 旧配置里的 shadow 一律视为 on：影子模式已取消，不再保留“只记录”状态。
+        if mode == "shadow":
+            mode = "on"
+        clean_tasks[name] = mode if mode in ("off", "on") else "off"
     cfg["tasks"] = clean_tasks
 
     thresholds = cfg.get("thresholds") if isinstance(cfg.get("thresholds"), dict) else {}
@@ -147,11 +149,8 @@ def load_ai_config(settings_path: Path | str | None = None) -> dict:
 
 
 def effective_mode(cfg: dict, task: str) -> str:
-    """全局影子模式下，所有 on 都降级为 shadow。"""
-    mode = (cfg.get("tasks") or {}).get(task, "off")
-    if cfg.get("shadow_mode") and mode == "on":
-        return "shadow"
-    return mode
+    """任务只有两种状态：生效或关闭；影子模式已取消。"""
+    return "on" if (cfg.get("tasks") or {}).get(task, "off") == "on" else "off"
 
 
 def public_config(cfg: dict | None = None) -> dict:
@@ -170,7 +169,6 @@ def public_config(cfg: dict | None = None) -> dict:
         "daily_budget_yuan": cfg.get("daily_budget_yuan", 3.0),
         "max_input_chars": cfg.get("max_input_chars", 8000),
         "cache_ttl_days": cfg.get("cache_ttl_days", 30),
-        "shadow_mode": bool(cfg.get("shadow_mode", True)),
         "tasks": dict(cfg.get("tasks") or {}),
         "thresholds": dict(cfg.get("thresholds") or {}),
         "key_present": bool(cfg.get("api_key")),

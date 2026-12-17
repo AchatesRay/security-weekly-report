@@ -1,6 +1,6 @@
 # AI 增强段运维手册
 
-> 2026-12-16 起，SecurityInfo 支持可选的 AI 增强段。默认关闭；开启后先影子运行，再逐项生效。
+> 2026-12-16 起支持可选的 AI 增强段；2026-12-17 取消影子模式，开启后按分级规则直接生效。
 > 本文只讲“怎么开、怎么盯、怎么回退”，设计与取舍见 `AGENTS.md` §5 和 `README.md`「AI 增强段」。
 
 ## 1 它在管道里的位置
@@ -35,33 +35,34 @@ AI 只读写自己的字段；评分、收录阈值、分类正本、抓取/解�
    `config/secrets.json` 的 `deepseek.api_key`。**不要写进 `config/settings.json`**，
    后台保存时会按白名单丢弃。后台保存的密钥与 API 地址优先于 `.env` 同名变量。
 
-2. 后台「AI 辅助」页把总开关设为「启用」，保持「全局影子」为开，点保存。
+2. 后台「AI 辅助」页把总开关设为「启用」，六项任务保持默认「生效」，点保存。
    等价于 `config/settings.json`：
 
    ```json
    "ai": {
      "enabled": true,
-     "shadow_mode": true,
-     "daily_budget_yuan": 3.0
+     "daily_budget_yuan": 3.0,
+     "tasks": {"summary": "on", "digest": "on", "review": "on",
+               "category": "on", "quality": "on", "dedup": "on"}
    }
    ```
 
-3. 跑一次 `python app.py --run --skip-fetch`，确认日志出现 `[AI] 增强段完成`，且报告内容没有变化。
-4. 在「待复核」页查看 AI 意见；在「AI 辅助」页看今日调用数、费用、失败任务。
-5. 用冻结样本评估（见 §5），达标后再把 `shadow_mode` 关掉，逐项把任务从 `shadow` 切到 `on`。
+3. 跑一次 `python app.py --run --skip-fetch`，确认日志出现 `[AI] 增强段完成` 与 `[AI-LEDGER]`。
+4. 在「AI 辅助」页看运行报告：六项任务的候选/调用/采纳/失败与花费；在「待复核」页看 AI 意见。
+5. 某项不达标就单项切回 `off`；不要用全局开关掩盖单项问题。
 
-## 3 六项任务与模式
+## 3 六项任务与生效规则
 
-| 任务 | 默认 | `shadow` 行为 | `on` 行为 |
-|---|---|---|---|
-| `summary` 摘要重写 | shadow | 写 `ai_summary_shadow`，报告仍用旧摘要 | 只改当天新增 + 待复核的 `ai_summary`，保留 `ai_summary_extractive` |
-| `digest` 日报综述 | shadow | 写 `data/state/ai/digest_shadow_<edition>.json`，报告不显示 | 写 `digest_<edition>.json`，报告显示「AI 今日要点」 |
-| `review` 灰区二审 | shadow | 写 `ai_review`（含 mode=shadow） | 写 `ai_review`；**仍不改收录结论** |
-| `category` 分类复核 | shadow | 写 `ai_category` | 写 `ai_category`；**仍不改报告分类** |
-| `quality` 正文质检 | shadow | 写 `content_quality` | 写 `content_quality`；**仍不自动删正文** |
-| `dedup` 同事件去重 | shadow | 写 `dedup_ai`，两条都保留 | 置信度 ≥ `dedup_auto_merge` 才合并，保留 `merged_items`/`merged_into` |
+| 任务 | 默认 | 生效行为 |
+|---|---|---|
+| `summary` 摘要重写 | on | 只改当天新增 + 待复核的 `ai_summary`，保留 `ai_summary_extractive` |
+| `digest` 日报综述 | on | 写 `digest_<edition>.json`，报告显示「AI 今日要点」 |
+| `review` 灰区二审 | on | 写 `ai_review`；**仍不改收录结论** |
+| `category` 分类复核 | on | 写 `ai_category`；置信度 ≥ `category_min_confidence`（默认 0.75）才改 `category`，原值存 `category_before_ai`；不会把条目移入报告隐藏分类（如 ⑦） |
+| `quality` 正文质检 | on | 写 `content_quality`；**不自动删正文** |
+| `dedup` 同事件去重 | on | 置信度 ≥ `dedup_auto_merge`（默认 0.9）才合并，保留 `merged_items`/`merged_into` |
 
-`shadow_mode=true` 时，任何 `on` 都会强制降级为影子。想真正生效，必须同时满足：`ai.enabled=true`、`shadow_mode=false`、该任务 `on`。
+任务只有 `off` / `on` 两态；`ai.enabled=false` 时六项都不调用。旧配置里的 `shadow` 会被自动当作 `on`，历史 `ai_summary_shadow` 字段不再新写，但旧数据仍可读。
 
 ## 4 数据边界
 
@@ -73,11 +74,21 @@ AI 只读写自己的字段；评分、收录阈值、分类正本、抓取/解�
 
 以下字段只写 `data/classified_items.json` 与后台状态，**不得进入 `reports/`**：
 
-- `ai_review`
 - `ai_category`
 - `content_quality`
 - `dedup_ai`
-- `ai_summary_shadow`
+- `ai_summary_shadow`（历史字段，仅旧数据可读，不再新写）
+
+`ai_review` 是唯一例外：仅 `filter_decision == "review"` 的条目，报告页可展示精简的
+`verdict` / `reason` / `confidence`，并必须标明「AI 审核建议 · 仅供参考」；完整
+`evidence` / `risk` 仍只留在 `classified_items.json` 与后台。
+
+登录用户可在建议块旁点「采纳建议 / 忽略建议」，前端 `POST /api/ai_feedback`
+（`item_id` / `edition` / `action` / `ai_verdict` / `source=report`），服务端只追加写
+`data/state/ai_feedback.jsonl`；页面用 `GET /api/ai_feedback` 回显最近一次选择。
+未登录或接口不可用时按钮不显示，报告其余内容照常可读。
+
+分类复核在置信度 ≥ `category_min_confidence` 时会改 `category` 本身（报告字段），原值保留在 `category_before_ai`；`ai_category` 作为证据仍只进 `classified_items.json` 与后台。
 
 发给模型的内容只有：标题、摘要/净化正文、候选分类、来源名。**不送 URL、评分、阈值、密钥、原始 HTML**。
 
@@ -88,55 +99,61 @@ AI 只读写自己的字段；评分、收录阈值、分类正本、抓取/解�
 - 调用前 `reserve()` 预占预估费用，调用后 `settle()` 按实际 token 结算；并发调用不会一起越过上限。
 - 达到 80% 后台标黄；100% 自动停剩余 AI 任务，管道继续。
 - 缓存键 = 任务 + 提示词版本 + 模型 + 输入哈希；默认 30 天。`--skip-fetch` 重跑通常 0 成本。
+- 后台「AI 辅助 → ✍️ 任务提示词」可分别编辑六段系统提示词；保存或回滚只提升该任务版本（`2026-12-16.1+summary.3` 这种格式），缓存键自动变化，无需手动清缓存。覆盖值存 `data/state/ai_prompts.json`，代码默认值仍在 `pipeline/ai/prompts.py`。
 - 用量落 `data/state/ai_usage.json`，审计落 `data/state/ai_audit.jsonl`。
 
 ## 6 每天看什么
 
 后台「AI 辅助」：
 
-1. 总开关/影子状态是否符合预期；
+1. 总开关与六项任务开关是否符合预期；
 2. 今日调用数、费用、剩余预算；
 3. 六项任务上次的调用/生效/失败数；
 4. 最近错误（鉴权、429、JSON 解析失败、预算耗尽）。
 
-后台「🧪 效果对比」：
+「AI 辅助」页的「📊 运行报告」是以上四项的汇总视图：
 
-- 左规则摘要、右 AI 摘要并排看，附证据句与正文片段；影子期看 `ai_summary_shadow`，生效后看 `ai_summary`；
-- 逐条选「AI 更好 / 规则更好 / 差不多 / 有事实错误」，写入 `data/state/ai_feedback.jsonl`；
-- 顶部统计给出 AI 胜率（AI 更好 ÷ 有明确胜负的条目）与事实错误率（按条目最新一次评价计）；
-- 建议影子期积累 30–50 条再决定是否切换 `tasks.summary`，事实错误优先于胜率。
+- 本次运行：六项任务各自的候选 → 调用 → 采纳（含分类改动数）→ 回退，附带花费、提示词版本与状态；
+- 近 7 次：完成时间、结果、采纳数、失败数、花费；
+- 异常与提示：预算耗尽、AI 总开关关闭、缺密钥、任务写回失败等；
+- 数据源：`data/state/ai_run_latest.json`（最近一次）与 `data/state/ai_runs.jsonl`（最近 90 次）；
+- 进行中的轮次读 `ai_run_current.json`，管道结束后自动删除。
+- 账本只存计数、费用、错误摘要与提示词版本，不含正文与密钥。
 
-后台「待复核」：
+报告页的待复核条目顶部会显示精简建议（公开，带免责标识）：
 
 - 「建议丢弃」排在前面，优先人工确认是否误杀；
 - 分类不一致的条目看 `reason`；
 - 正文质检低于 70 分的进抽查队列；
-- 去重建议看 `same_event` 与置信度，`shadow` 期不会删条目。
+- 去重建议看 `same_event` 与置信度；只有 ≥0.9 才会合并，合并后可按代表条目恢复。
+
+登录用户可在建议块旁点「采纳 / 忽略」，反馈写入 `data/state/ai_feedback.jsonl`；
+后台不再单独保留「效果对比」与「待复核」页，完整 `evidence` / `risk` 仍写
+`classified_items.json`，需要排查时直接查文件与 AI 运行账本。
 
 ## 7 回退
 
 按影响面从小到大：
 
 1. 单项任务切 `off`（后台或 `settings.json`）。
-2. 全局 `ai.shadow_mode=true`，所有 `on` 立即降级为影子。
-3. `ai.enabled=false`，AI 不产生任何调用；报告回到纯规则结果。
-4. 代码回退：AI 模块是新增目录，`orchestrator`、`llm_processor`、`report_generator` 的接入点都有 try/except，回退时不会留下半截数据。
+2. `ai.enabled=false`，AI 不产生任何调用；报告回到纯规则结果。
+3. 代码回退：AI 模块是新增目录，`orchestrator`、`llm_processor`、`report_generator` 的接入点都有 try/except，回退时不会留下半截数据。
 
 AI 关闭后，报告内容必须与改造前一致：同一份 `classified_items.json` 跑 `llm_processor.process()`，`ai_summary`/`ai_summary_kind` 应逐条一致；模板在 `digest=None` 时不显示今日要点。
 
 ## 8 回归命令
 
 ```powershell
-python -m unittest tests.test_ai_infra tests.test_ai_backend tests.test_credentials tests.test_ai_compare -v
+python -m unittest tests.test_ai_infra tests.test_ai_backend tests.test_credentials tests.test_ai_prompts tests.test_ai_compare -v
 python -m unittest tests.test_report_diff tests.test_display_quotas -v
 python -m py_compile (git ls-files '*.py')
 ```
 
-改提示词或模型后，必须重跑冻结样本；任何一项指标不达标，该项留在 `shadow` 或 `off`，不阻塞其他项。
+改提示词或模型后，必须重跑冻结样本；任何一项指标不达标，该项切回 `off`，不阻塞其他项。
 
 ## 9 已知边界
 
 - AI 摘要仍可能“选错重点”，证据句/数字校验只能降低幻觉，不能归零；上线前需 75 条盲评，事实错误为 0。
 - 提示注入已做数据隔离、JSON 输出、无工具权限，但不能保证模型完全不受影响；最坏结果是产生不合格摘要，被结构校验丢弃。
 - 摘要只重写当天新增 + 待复核，窗口内旧摘要不重写，新旧风格可能不完全一致。
-- 分类/质检/二审只给建议，不会自动改收录或分类；去重是唯一例外，且默认先影子两周。
+- 分类在置信度 ≥0.75 时才自动改并保留原值；二审只给建议；质检只记录；去重是唯一会删条目的动作，且需 ≥0.9。

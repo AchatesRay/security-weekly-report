@@ -349,6 +349,20 @@ svg{display:block}
 .lede-kind{font-weight:400;letter-spacing:.02em;border:1px solid var(--line);border-radius:7px;padding:1px 6px;font-size:8.5px;color:var(--faint)}
 .reader-lede p{font-size:15px;line-height:1.8;color:var(--ink-2);letter-spacing:.003em;text-wrap:pretty}
 .reader-lede.na p{font-size:12px;color:var(--muted)}
+.ai-review{margin-top:18px;padding:13px 15px 12px;border:1px solid var(--line);border-radius:11px;background:var(--paper-2)}
+.ai-review-head{display:flex;align-items:center;flex-wrap:wrap;gap:8px;font-size:8.5px;font-weight:600;letter-spacing:.14em;color:var(--muted)}
+.ai-review-verdict{border:1px solid var(--line);border-radius:7px;padding:1px 7px;font-size:8.5px;font-weight:600;letter-spacing:.02em;color:var(--ink-2)}
+.ai-review-verdict.include{color:#1a7f37;border-color:rgba(26,127,55,.35);background:rgba(26,127,55,.06)}
+.ai-review-verdict.exclude{color:#c0392b;border-color:rgba(192,57,43,.35);background:rgba(192,57,43,.06)}
+.ai-review-verdict.uncertain{color:var(--muted)}
+.ai-review-reason{margin-top:7px;font-size:12.5px;line-height:1.72;color:var(--ink-2)}
+.ai-review-meta{margin-top:6px;font-size:9.5px;line-height:1.6;color:var(--faint)}
+.ai-review-actions{display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin-top:9px}
+.ai-fb-btn{border:1px solid var(--line);border-radius:7px;background:var(--bg);color:var(--ink-2);font:inherit;font-size:10.5px;padding:4px 10px;cursor:pointer}
+.ai-fb-btn:hover{border-color:var(--muted);color:var(--ink)}
+.ai-fb-btn.on{border-color:rgba(26,127,55,.45);background:rgba(26,127,55,.08);color:#1a7f37;font-weight:600}
+.ai-fb-btn[data-ai-fb="ignore"].on{border-color:rgba(192,57,43,.4);background:rgba(192,57,43,.06);color:#c0392b}
+.ai-fb-state{font-size:9.5px;color:var(--faint)}
 .reader-body{margin-top:28px;font-size:16px;line-height:1.85;color:var(--ink-2);letter-spacing:.003em;text-wrap:pretty}
 .reader-body > p:first-child{font-size:17px;color:var(--ink);line-height:1.82}
 .reader-body p{margin:0 0 1.3em}
@@ -1262,6 +1276,97 @@ BRIEF.items = _allItems;
     }
     return tmp.innerHTML;
   }
+  var _aiFbOn = false;          // 未登录/接口不可用时只读
+  var _aiFbMap = {};             // item_id => {action:'accept'|'ignore'}
+  var _aiFbBusy = false;
+  function _aiFbApi(method, body){
+    var opts = { method: method, credentials:'same-origin', headers:{ 'X-Requested-With':'XMLHttpRequest' } };
+    if (body !== undefined) { opts.headers['Content-Type'] = 'application/json'; opts.body = JSON.stringify(body); }
+    return fetch('/api/ai_feedback', opts).then(function(resp){
+      return resp.json().catch(function(){ return {}; }).then(function(data){
+        if (!resp.ok || data.ok === false) {
+          var err = new Error(data.error || ('请求失败（' + resp.status + '）'));
+          err.status = resp.status;
+          throw err;
+        }
+        return data;
+      });
+    });
+  }
+  function _rerenderAiFeedback(){
+    if (!state.current) return;
+    if (document.body.classList.contains('reader-open')) renderMobileReader(state.current);
+    else if (isDesktop()) renderDetailPane(state.current);
+  }
+  function loadAiFeedback(){
+    if (location.protocol === 'file:') { _aiFbOn = false; return; }
+    _aiFbApi('GET').then(function(data){
+      _aiFbOn = true;
+      _aiFbMap = data.items || {};
+      _rerenderAiFeedback();
+    }).catch(function(err){
+      if (!err || err.status === 401 || err.status === 403) _aiFbOn = false;
+      _rerenderAiFeedback();
+    });
+  }
+  function saveAiFeedback(btn){
+    if (_aiFbBusy) return;
+    var box = btn.closest ? btn.closest('.ai-review') : null;
+    var iid = box && box.getAttribute('data-iid');
+    var action = btn.getAttribute('data-ai-fb');
+    if (!iid || (action !== 'accept' && action !== 'ignore')) return;
+    var verdict = box.getAttribute('data-ai-verdict') || '';
+    _aiFbBusy = true;
+    _aiFbApi('POST', { item_id: iid, edition: _currentWeek, action: action,
+                       ai_verdict: verdict, source: 'report' })
+      .then(function(){
+        _aiFbMap[iid] = { action: action, ts: '', edition: _currentWeek };
+        _rerenderAiFeedback();
+        toast(action === 'accept' ? '已记录：采纳 AI 建议' : '已记录：忽略 AI 建议');
+      })
+      .catch(function(err){
+        if (err && (err.status === 401 || err.status === 403)) {
+          _aiFbOn = false;
+          _rerenderAiFeedback();
+        }
+        toast((err && err.message) || '提交失败');
+      })
+      .then(function(){ _aiFbBusy = false; });
+  }
+  function aiReviewHtml(item){
+    var r = item && item.aiReview;
+    if (!r || !r.verdict) return '';
+    var map = {
+      include: ['建议收录', 'include'],
+      exclude: ['建议丢弃', 'exclude'],
+      uncertain: ['不确定', 'uncertain']
+    };
+    var m = map[r.verdict] || ['参考意见', 'uncertain'];
+    var conf = (typeof r.confidence === 'number' && r.confidence > 0)
+      ? Math.round(r.confidence * 100) : null;
+    var iid = _itemIdOf(item);
+    var saved = iid ? (_aiFbMap[iid] || {}).action : '';
+    var actions = '';
+    if (_aiFbOn && iid) {
+      actions = '<div class="ai-review-actions">'
+        + '<button type="button" class="ai-fb-btn' + (saved === 'accept' ? ' on' : '')
+        + '" data-ai-fb="accept" aria-pressed="' + (saved === 'accept') + '">采纳建议</button>'
+        + '<button type="button" class="ai-fb-btn' + (saved === 'ignore' ? ' on' : '')
+        + '" data-ai-fb="ignore" aria-pressed="' + (saved === 'ignore') + '">忽略建议</button>'
+        + '<span class="ai-fb-state">'
+        + (saved === 'accept' ? '已采纳' : (saved === 'ignore' ? '已忽略' : ''))
+        + '</span></div>';
+    }
+    return '<div class="ai-review" data-iid="' + esc(iid) + '" data-ai-verdict="' + esc(r.verdict) + '">'
+      + '<div class="ai-review-head">AI 审核建议'
+      + '<span class="ai-review-verdict ' + m[1] + '">' + m[0] + '</span></div>'
+      + (r.reason ? '<p class="ai-review-reason">' + esc(r.reason) + '</p>' : '')
+      + '<div class="ai-review-meta">'
+      + (conf !== null ? '置信度 ' + conf + '% · ' : '')
+      + '仅供参考，最终是否收录由编辑判断</div>'
+      + actions
+      + '</div>';
+  }
   function articleHtml(item){
     var c = catOf(item.cat);
     var ledeClass = 'reader-lede';
@@ -1325,6 +1430,7 @@ BRIEF.items = _allItems;
       + '</span></div>'
       + '<h1 class="reader-title">' + titleHtml(item.title) + '</h1>'
       + '<div class="reader-byline">' + by + '</div>'
+      + aiReviewHtml(item)
       + '<div class="' + ledeClass + '"><div class="lede-label">摘要'
       + (kind ? '<span class="lede-kind">' + esc(kind) + '</span>' : '') + '</div>'
       + '<p>' + esc(ledeText) + '</p></div>'
@@ -1380,6 +1486,7 @@ BRIEF.items = _allItems;
     item.ai = full.ai_summary || item.ai;
     item.ai_summary = full.ai_summary || item.ai_summary;
     item.kind = full.ai_summary_kind || item.kind;
+    item.aiReview = full.ai_review || item.aiReview;
     item.bd = full.score_breakdown || item.bd;
     item.score_breakdown = full.score_breakdown || item.score_breakdown;
     item.scoring_matched = full.scoring_matched || item.scoring_matched;
@@ -1854,6 +1961,8 @@ BRIEF.items = _allItems;
   /* ── 事件 ─────────────────────────────────────────── */
   document.addEventListener('click', function(e){
     var t = e.target;
+    var aiFb = t.closest ? t.closest('[data-ai-fb]') : null;
+    if (aiFb) { e.preventDefault(); saveAiFeedback(aiFb); return; }
     var orig = t.closest ? t.closest('a.reader-original') : null;
     if (orig && (!orig.getAttribute('href') || orig.getAttribute('href') === '#')) {
       // 没有原文链接时留在本篇，不打开空白新标签
@@ -2084,6 +2193,7 @@ BRIEF.items = _allItems;
   updateFavUI();
   loadFavoriteState();
   loadAnnotations();
+  loadAiFeedback();
   (function initSelection(){
     // 有 #a= 就定位到该篇（移动端也重开阅读层），否则桌面选头条
     var m = /[#&]a=([^&]+)/.exec(location.hash);

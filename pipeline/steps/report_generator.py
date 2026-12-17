@@ -329,6 +329,24 @@ def build_json_items(items: list[dict]) -> list[dict]:
             full_body = _strip_summary_prefix(full_body, ai_summary)
             summary = _strip_summary_prefix(summary, ai_summary)
             content_html = _strip_html_summary_prefix(content_html, ai_summary)
+        # 待复核条目允许公开一条精简的 AI 审核建议（报告页展示，带免责标识）；
+        # 完整 evidence/risk 仍只留在 classified_items.json 与后台。
+        review_public = None
+        if item.get("filter_decision") == "review":
+            raw_review = item.get("ai_review")
+            if isinstance(raw_review, dict):
+                verdict = str(raw_review.get("verdict") or "")
+                if verdict in ("include", "exclude", "uncertain"):
+                    try:
+                        confidence = float(raw_review.get("confidence") or 0)
+                    except (TypeError, ValueError):
+                        confidence = 0.0
+                    review_public = {
+                        "verdict": verdict,
+                        "reason": str(raw_review.get("reason") or "")[:160],
+                        "confidence": round(
+                            max(0.0, min(1.0, confidence)), 2),
+                    }
         result.append({
             "item_id": (item.get("item_id")
                         or item_id(item.get("url", ""))),
@@ -351,6 +369,7 @@ def build_json_items(items: list[dict]) -> list[dict]:
             "scoring_matched": item.get("scoring_matched") or {},
             "source_hue": _source_color(item.get("source_name", "")),
             "filter_decision": item.get("filter_decision", ""),
+            "ai_review": review_public,
             "first_seen": item.get("first_seen", ""),
             "focus_reason": item.get("focus_reason", ""),
             "confidence_score": item.get("confidence_score", 0),
@@ -667,15 +686,23 @@ def generate_report():
     groups = group_by_category(accepted_items)
     cat_index = {name: i for i, name in enumerate(groups)}
 
-    # AI 日报综述：只在任务 on 时返回；shadow/失败都返回 None，整块隐藏。
+    # AI 日报综述：只在任务 on 时返回；关闭或失败都返回 None，整块隐藏。
     digest = None
+    digest_stats: dict = {}
     try:
         from ..ai.tasks import build_digest
-        digest = build_digest(accepted_items, edition)
+        digest = build_digest(accepted_items, edition, stats_out=digest_stats)
         if digest:
             print(f"[AI-DIGEST] 今日要点 {len(digest.get('bullets', []))} 条")
     except Exception as e:  # noqa: BLE001
         print(f"[AI-DIGEST] 已隐藏今日要点：{type(e).__name__}: {e}")
+        digest_stats = {"task": "digest", "failed": 1,
+                        "errors": [f"{type(e).__name__}: {e}"[:200]]}
+    try:
+        from ..ai.ledger import record_stage
+        record_stage("digest", digest_stats)
+    except Exception:
+        pass
     all_items = accepted_items + json_review
     total_count = len(accepted_items)
     review_count = len(json_review)
