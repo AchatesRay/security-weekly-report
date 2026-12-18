@@ -143,10 +143,12 @@ class SidecarTaskTest(unittest.TestCase):
         self.assertEqual(stats["changed"], 1)
 
         with mock.patch.object(tasks, "chat_json", return_value={
-                "score": 92, "issues": [], "suggested_selector": ""}):
+                "score": 92, "issues": [], "suggested_selector": ""}) as chat:
             stats = tasks.run_quality([item], _cfg("quality"))
         self.assertEqual(stats["applied"], 1)
         self.assertEqual(item["content_quality"]["score"], 92)
+        self.assertEqual(chat.call_args.kwargs.get("temperature"), 0)
+        self.assertTrue(chat.call_args.args[1]["article_truncated"] is False)
 
     def test_category_low_confidence_keeps_rule_result(self):
         item = self._item()

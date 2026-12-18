@@ -74,7 +74,8 @@ def chat_json(task: str, payload: dict, *, max_tokens: int = 600,
               config: dict | None = None, cache: AICache | None = None,
               ledger: budget.BudgetLedger | None = None,
               item_ids: list[str] | None = None,
-              raise_errors: bool = True) -> dict | None:
+              raise_errors: bool = True,
+              temperature: float | None = None) -> dict | None:
     """执行一次 JSON 任务。
 
     返回 None 表示任务关闭、预算不足或（raise_errors=False 时）调用失败。
@@ -95,8 +96,10 @@ def chat_json(task: str, payload: dict, *, max_tokens: int = 600,
     system = get_system_prompt(task)
     user = build_user_prompt(task, payload)
     prompt_version = get_prompt_version(task)
+    temp = float(cfg.get("temperature", 0.2)
+                 if temperature is None else temperature)
     key = cache_key(task, prompt_version, cfg["model"],
-                    {"system": system, "user": user})
+                    {"system": system, "user": user, "temperature": temp})
 
     cached = cache.get(key, int(cfg.get("cache_ttl_days", 30)))
     if cached is not None:
@@ -116,7 +119,7 @@ def chat_json(task: str, payload: dict, *, max_tokens: int = 600,
                      {"role": "user", "content": user}],
         "response_format": {"type": "json_object"},
         "max_tokens": int(max_tokens),
-        "temperature": float(cfg.get("temperature", 0.2)),
+        "temperature": temp,
         "stream": False,
     }
     if cfg.get("provider") == "deepseek":

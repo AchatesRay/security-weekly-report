@@ -42,8 +42,6 @@ DEFAULT_AI_CONFIG = {
     "thresholds": {
         "review_min": 50,
         "review_max": 85,
-        "summary_min_chars": 120,
-        "summary_max_chars": 500,
         "quality_mark_below": 70,
         "category_min_confidence": 0.75,
         "dedup_auto_merge": 0.9,

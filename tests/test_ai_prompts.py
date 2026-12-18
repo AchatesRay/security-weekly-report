@@ -75,6 +75,16 @@ class PromptStoreTest(unittest.TestCase):
         self.assertEqual(prompts.get_system_prompt("quality"), original)
         self.assertTrue(prompts.get_prompt_version("quality").endswith("+quality.2"))
 
+    def test_summary_prompt_has_no_length_cap(self):
+        prompt = prompts.DEFAULT_SYSTEM_PROMPTS["summary"]
+        self.assertIn("不设字数上限", prompt)
+        self.assertNotIn("150–280", prompt)
+
+    def test_quality_prompt_defines_score_scale(self):
+        prompt = prompts.DEFAULT_SYSTEM_PROMPTS["quality"]
+        self.assertIn("100 表示正文干净完整", prompt)
+        self.assertIn("article_truncated", prompt)
+
     def test_validation(self):
         with self.assertRaises(ValueError):
             prompts.save_prompt("summary", "太短")

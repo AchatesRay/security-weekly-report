@@ -11,10 +11,37 @@ import re
 
 _CVE_RE = re.compile(r"CVE-\d{4}-\d{4,}", re.I)
 _NUM_RE = re.compile(r"\d+(?:\.\d+)*%?")
+_UNIT_RE = re.compile(r"\s*(万|亿|千|百|thousand|million|billion)", re.I)
 _URL_RE = re.compile(r"https?://|www\.", re.I)
 _MD_RE = re.compile(r"[*_#`>]+")
 _ISSUE_TYPES = {"sidebar", "breadcrumb", "template",
                 "duplicate", "truncated", "encoding"}
+
+# 数字事实校验用的归一表：英文原文常被模型改写成中文日期/金额/百分比，
+# 只做字面比对会把正确摘要判成编造（2026-12-18 实测 4/5 条失败属此）。
+_UNIT_SCALES = {"百": 100.0, "千": 1000.0, "万": 10000.0,
+                "亿": 100000000.0, "thousand": 1000.0,
+                "million": 1000000.0, "billion": 1000000000.0}
+_MONTHS = {"jan": 1, "january": 1, "feb": 2, "february": 2,
+           "mar": 3, "march": 3, "apr": 4, "april": 4,
+           "may": 5, "jun": 6, "june": 6, "jul": 7, "july": 7,
+           "aug": 8, "august": 8, "sep": 9, "sept": 9,
+           "september": 9, "oct": 10, "october": 10,
+           "nov": 11, "november": 11, "dec": 12, "december": 12}
+_SMALL_WORDS = {"zero": 0, "one": 1, "two": 2, "three": 3, "four": 4,
+                "five": 5, "six": 6, "seven": 7, "eight": 8, "nine": 9,
+                "ten": 10, "eleven": 11, "twelve": 12, "thirteen": 13,
+                "fourteen": 14, "fifteen": 15, "sixteen": 16,
+                "seventeen": 17, "eighteen": 18, "nineteen": 19,
+                "twenty": 20, "thirty": 30, "forty": 40, "fifty": 50,
+                "sixty": 60, "seventy": 70, "eighty": 80, "ninety": 90}
+_SCALE_WORDS = {"hundred": 100, "thousand": 1000,
+                "million": 1000000, "billion": 1000000000}
+_WORD_RE = re.compile(r"[a-z]+", re.I)
+_MONTH_RE = re.compile(
+    r"\b(Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|"
+    r"Jul(?:y)?|Aug(?:ust)?|Sep(?:t(?:ember)?)?|Oct(?:ober)?|"
+    r"Nov(?:ember)?|Dec(?:ember)?)\b\.?")
 
 
 def parse_json_object(text: str) -> dict:
@@ -54,17 +81,107 @@ def _quote_ok(quote: str, source: str) -> bool:
 
 
 def _numbers(text: str) -> list[str]:
-    return [m.group(0) for m in _NUM_RE.finditer(str(text or ""))]
+    return [token for token, _ in _collect_numbers(text)]
+
+
+def _word_run_value(words: list[str]) -> float | None:
+    """把一段英文数词（twenty-six / fifty-eight million）换算成数值。"""
+    total = 0.0
+    current = 0.0
+    seen = False
+    for word in words:
+        if word == "and":
+            continue
+        if word in _SMALL_WORDS:
+            current += _SMALL_WORDS[word]
+            seen = True
+        elif word in _SCALE_WORDS:
+            if not seen:
+                continue
+            scale = _SCALE_WORDS[word]
+            if scale == 100:
+                current = max(1.0, current) * scale
+            else:
+                total += max(1.0, current) * scale
+                current = 0.0
+    return total + current if seen else None
+
+
+def _collect_numbers(text: str) -> list[tuple[str, float | None]]:
+    """收集文本里的数字 token 与可换算数值。
+
+    ``token`` 用于字面比对（已去千分位逗号），``value`` 用于金额/百分比/
+    中英文单位换算后的等价比对（如 ``$58 million`` ↔ ``5800万``）。
+    """
+    raw = str(text or "")
+    normalized = re.sub(r"(?<=\d)[,，](?=\d{3}(?!\d))", "", raw)
+    entries: list[tuple[str, float | None]] = []
+    for match in _NUM_RE.finditer(normalized):
+        token = match.group(0).rstrip("%％")
+        value = None
+        if token.count(".") <= 1:
+            try:
+                value = float(token)
+            except ValueError:
+                value = None
+        unit = _UNIT_RE.match(normalized, match.end())
+        if unit and value is not None:
+            scale = _UNIT_SCALES.get(unit.group(1).lower())
+            if scale:
+                value = round(value * scale, 6)
+        entries.append((token, value))
+
+    words = _WORD_RE.findall(normalized.lower())
+    run: list[str] = []
+
+    def _flush(run_words: list[str]) -> None:
+        value = _word_run_value(run_words)
+        if value is None:
+            return
+        entries.append((str(int(value)) if value.is_integer()
+                        else str(value), value))
+        if value >= 10000 and value % 10000 == 0:
+            entries.append((str(int(value // 10000)), None))
+        if value >= 100000000 and value % 100000000 == 0:
+            entries.append((str(int(value // 100000000)), None))
+
+    for word in words:
+        if word in _SMALL_WORDS or word in _SCALE_WORDS or (
+                word == "and" and run):
+            run.append(word)
+            # million/billion 之后紧跟的数字通常已是下一句话，先结算
+            if word in ("thousand", "million", "billion"):
+                _flush(run)
+                run = []
+        else:
+            _flush(run)
+            run = []
+    _flush(run)
+
+    # 月份名 → 月份数字：December 16 可对上中文“12月16日”。
+    for month in _MONTH_RE.finditer(normalized):
+        number = _MONTHS.get(month.group(1).lower())
+        if number:
+            entries.append((str(number), None))
+    return entries
 
 
 def _numbers_supported(text: str, source: str) -> bool:
-    src = _norm(source)
-    for token in _numbers(text):
-        token = token.rstrip("%")
-        if len(token) < 2 and token not in src:
+    """数字/日期/金额/百分比在原文中有等价写法即通过。
+
+    保留原有“单个数字不强制命中”的宽松规则，避免“5 个”这类量词误杀。
+    """
+    source_entries = _collect_numbers(source)
+    source_tokens = {token for token, _ in source_entries}
+    source_values = {value for _, value in source_entries if value is not None}
+    for token, value in _collect_numbers(text):
+        if token in source_tokens:
             continue
-        if token not in src:
-            return False
+        if value is not None and value in source_values:
+            continue
+        if len(token) < 2:
+            continue
+        return False
     return True
 
 
@@ -75,8 +192,7 @@ def _confidence(value) -> float:
         return 0.0
 
 
-def validate_summary(payload: dict, source: str,
-                     min_chars: int = 120, max_chars: int = 280) -> dict:
+def validate_summary(payload: dict, source: str) -> dict:
     summary = _clean(payload.get("summary"))
     if not summary:
         raise ValueError("摘要为空")
@@ -84,8 +200,6 @@ def validate_summary(payload: dict, source: str,
         raise ValueError("摘要含有 URL")
     if any(x in summary for x in ("本文", "小编", "点击", "关注我们")):
         raise ValueError("摘要含有套话")
-    if not (min_chars <= len(summary) <= max_chars):
-        raise ValueError(f"摘要长度 {len(summary)} 不在 {min_chars}–{max_chars}")
     if summary[-1] not in "。！？；":
         raise ValueError("摘要不是完整句")
     if not _numbers_supported(summary, source):

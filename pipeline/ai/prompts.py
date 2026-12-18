@@ -16,7 +16,7 @@ from pipeline.utils import PROJECT_ROOT, atomic_write
 
 # 基础版本号：未被后台覆盖的任务沿用它；被覆盖的任务在缓存键里拼上
 # ``+<task>.<n>``，这样单任务改提示词不会影响其他任务的缓存。
-PROMPT_VERSION = "2026-12-16.1"
+PROMPT_VERSION = "2026-12-18.1"
 PROMPT_STORE_PATH = PROJECT_ROOT / "data" / "state" / "ai_prompts.json"
 PROMPT_SCHEMA = 1
 PROMPT_MIN_CHARS = 20
@@ -33,12 +33,15 @@ _COMMON = (
 
 DEFAULT_SYSTEM_PROMPTS = {
     "summary": _COMMON + (
-        "任务：把文章改写成 150–280 字的中文摘要。要求："
+        "任务：把文章改写成中文摘要。要求："
         "1) 用完整句子，先讲发生了什么，再讲为什么重要；"
         "2) 保留关键主体、动作、影响，不写“本文/小编/点击”等套话；"
-        "3) 所有数字、百分比、版本号、CVE 编号、机构名必须能在原文找到；"
-        "4) 至少给出一条能在原文逐字找到的证据句；"
-        "5) 输出 {\"summary\":\"...\",\"evidence\":[{\"quote\":\"...\"}],\"confidence\":0.0}。"
+        "3) 数字、日期、金额、百分比尽量保留原文写法（英文原文就写 "
+        "December 16、$58 million、Seventy-three percent 这类形式）；"
+        "如确需换算成中文写法，必须与原文数值一致；"
+        "4) 长度按内容需要，不设字数上限，但不要注水；"
+        "5) 至少给出一条能在原文逐字找到的证据句；"
+        "6) 输出 {\"summary\":\"...\",\"evidence\":[{\"quote\":\"...\"}],\"confidence\":0.0}。"
     ),
     "digest": _COMMON + (
         "任务：根据给定的条目列表，写 3–5 条今日要点和一句趋势判断。要求："
@@ -63,11 +66,15 @@ DEFAULT_SYSTEM_PROMPTS = {
         "\"reason\":\"...\"}]}，顺序与输入一致，每条都要有结果。"
     ),
     "quality": _COMMON + (
-        "任务：检查抓取到的正文是否干净、完整。问题类型只能是："
+        "任务：检查抓取到的正文是否干净、完整。score 是 0–100 的整数："
+        "100 表示正文干净完整、没有模板/侧栏/重复/截断/乱码问题；"
+        "0 表示基本不可用。问题类型只能是："
         "sidebar（侧栏）、breadcrumb（面包屑）、template（模板文字）、"
         "duplicate（重复段）、truncated（截断）、encoding（乱码）。"
-        "不要因为文章观点不合口味而扣分。输出 "
-        "{\"score\":0,\"issues\":[{\"type\":\"...\",\"quote\":\"...\"}],"
+        "不要因为文章观点不合口味而扣分。"
+        "如果 article_truncated 为 true，说明输入因长度上限被截断，"
+        "不要因此报 truncated；只有正文中间缺失、句子突然中断等才是截断。"
+        "输出 {\"score\":100,\"issues\":[{\"type\":\"...\",\"quote\":\"...\"}],"
         "\"suggested_selector\":\"\"}；suggested_selector 只在能明确判断时给出，否则为空字符串。"
     ),
     "dedup": _COMMON + (

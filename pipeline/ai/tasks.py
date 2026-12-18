@@ -16,7 +16,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timedelta
 from pathlib import Path
 
-from ..utils import (AI_DIR, CONFIG_DIR, DATA_DIR, SETTINGS_PATH,
+from ..utils import (AI_DIR, CONFIG_DIR, DATA_DIR,
                      STATE_DIR, atomic_write, parse_datetime_utc)
 from ..utils.fingerprint import fingerprint_text, hamming64, simhash64
 from . import audit
@@ -115,34 +115,6 @@ def _html_text(value: str) -> str:
     return text.strip()
 
 
-def _summary_limits(category: str) -> tuple[int, int]:
-    cfg = _load_json(SETTINGS_PATH, {}).get("summary", {})
-    if not isinstance(cfg, dict):
-        cfg = {}
-    base_max = int(cfg.get("max_chars") or 500)
-    short_max = int(cfg.get("short_max_chars") or 300)
-    short_cats = cfg.get("short_categories") or []
-    max_chars = short_max if category in short_cats else base_max
-    return int(cfg.get("min_chars") or 80), max_chars
-
-
-def _summary_target(item: dict, cfg: dict | None = None) -> tuple[int, int]:
-    """AI 摘要目标长度：比抽取式短一些，政策/产业类更短。
-
-    上限与抽取式摘要对齐：120–500 字（政策/产业类 100–400）。
-    2026-12-17 实测 DeepSeek 输出普遍比提示词目标长 20–35%，280 字上限
-    把 43/53 条合法摘要判成失败；放宽后仍有 348/360/383/465 字被误杀，
-    故普通类直接对齐 500 字上限，政策/产业类保留 400 字上限。
-    """
-    thresholds = (cfg or {}).get("thresholds") or {}
-    min_chars = int(thresholds.get("summary_min_chars") or 120)
-    max_chars = int(thresholds.get("summary_max_chars") or 500)
-    _, configured = _summary_limits(item.get("category", ""))
-    if configured <= 300:
-        return 100, min(max_chars, 400)
-    return min_chars, max_chars
-
-
 def _error_row(item: dict, task: str, exc: Exception) -> dict:
     return {"id": item.get("item_id", ""), "task": task,
             "error": f"{type(exc).__name__}: {exc}"[:240]}
@@ -169,20 +141,18 @@ def _summary_one(item: dict, cfg: dict) -> dict:
     source = _body_text(item)
     if len(source) < 300:
         raise ValueError("正文不足 300 字")
-    min_chars, max_chars = _summary_target(item, cfg)
     payload = {
         "title": item.get("title", ""),
         "source": item.get("source_name", ""),
         "category": item.get("category", ""),
         "original_summary": _truncate(item.get("ai_summary") or item.get("summary"), 500),
         "article": _truncate(source, int(cfg.get("max_input_chars", 8000))),
-        "target_chars": [min_chars, max_chars],
     }
-    result = chat_json("summary", payload, max_tokens=600,
-                       config=cfg, item_ids=[item.get("item_id", "")])
+    result = chat_json("summary", payload, max_tokens=900,
+                    config=cfg, item_ids=[item.get("item_id", "")])
     if result is None:
         raise AIError("任务关闭或预算不足")
-    checked = validate_summary(result, source, min_chars, max_chars)
+    checked = validate_summary(result, source)
     checked["prompt_version"] = get_prompt_version("summary")
     return checked
 
@@ -253,6 +223,7 @@ def build_digest(items: list[dict], edition: str,
                 and x.get("item_id")]
     if not accepted:
         return _done(None)
+    stats["candidates"] = len(accepted)
     payload = {
         "edition": edition,
         "items": [
@@ -415,13 +386,17 @@ def _quality_one(item: dict, cfg: dict) -> dict:
     text = _html_text(item.get("content_html") or "") or _body_text(item)
     if len(text) < 500:
         raise ValueError("正文不足 500 字")
+    limit = int(cfg.get("max_input_chars", 8000))
     payload = {
         "title": item.get("title", ""),
         "source": item.get("source_name", ""),
-        "article": _truncate(text, int(cfg.get("max_input_chars", 8000))),
+        "article": _truncate(text, limit),
+        "article_truncated": len(text) > limit,
     }
+    # 质检是打分任务，温度 0 保证同一篇正文的分数可复现。
     raw = chat_json("quality", payload, max_tokens=500,
-                    config=cfg, item_ids=[item.get("item_id", "")])
+                    config=cfg, item_ids=[item.get("item_id", "")],
+                    temperature=0)
     if raw is None:
         raise AIError("任务关闭或预算不足")
     checked = validate_quality(raw)

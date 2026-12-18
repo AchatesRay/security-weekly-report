@@ -660,8 +660,6 @@ def _sanitize_ai(ai: dict) -> dict:
         if not isinstance(thresholds, dict):
             raise ConfigValidationError("ai.thresholds 必须是对象")
         ranges = {"review_min": (0, 100), "review_max": (0, 100),
-                  "summary_min_chars": (50, 1000),
-                  "summary_max_chars": (50, 1000),
                   "quality_mark_below": (0, 100),
                   "category_min_confidence": (0, 1),
                   "dedup_auto_merge": (0, 1),

@@ -55,7 +55,7 @@ AI 只读写自己的字段；评分、收录阈值、分类正本、抓取/解�
 
 | 任务 | 默认 | 生效行为 |
 |---|---|---|
-| `summary` 摘要重写 | on | 只改当天新增 + 待复核的 `ai_summary`，保留 `ai_summary_extractive` |
+| `summary` 摘要重写 | on | 只改当天新增 + 待复核的 `ai_summary`，保留 `ai_summary_extractive`；**不设字数上限**，超长不再回退 |
 | `digest` 日报综述 | on | 写 `digest_<edition>.json`，报告显示「AI 今日要点」 |
 | `review` 灰区二审 | on | 写 `ai_review`；**仍不改收录结论** |
 | `category` 分类复核 | on | 写 `ai_category`；置信度 ≥ `category_min_confidence`（默认 0.75）才改 `category`，原值存 `category_before_ai`；不会把条目移入报告隐藏分类（如 ⑦） |
@@ -63,6 +63,15 @@ AI 只读写自己的字段；评分、收录阈值、分类正本、抓取/解�
 | `dedup` 同事件去重 | on | 置信度 ≥ `dedup_auto_merge`（默认 0.9）才合并，保留 `merged_items`/`merged_into` |
 
 任务只有 `off` / `on` 两态；`ai.enabled=false` 时六项都不调用。旧配置里的 `shadow` 会被自动当作 `on`，历史 `ai_summary_shadow` 字段不再新写，但旧数据仍可读。
+
+**摘要与质检口径（2026-12-18）**
+
+- 摘要只校验完整句、套话/URL、证据句与数字事实，**不做长度限制**；
+  数字校验把英文日期、货币单位、英文数词与中文写法等价对待
+  （`December 16` ↔ `12月16日`、`$58 million` ↔ `5800万`、`Seventy-three percent` ↔ `73%`），
+  原文中确实不存在的数字仍会拒绝。
+- 正文质检 `score` 方向统一为 **100 = 干净完整、0 = 基本不可用**；输入因 8000 字上限被截断时传
+  `article_truncated=true`，不把输入截断算作正文 `truncated`；质检固定 `temperature=0`，同一篇正文分数应可复现。
 
 ## 4 数据边界
 
@@ -99,7 +108,7 @@ AI 只读写自己的字段；评分、收录阈值、分类正本、抓取/解�
 - 调用前 `reserve()` 预占预估费用，调用后 `settle()` 按实际 token 结算；并发调用不会一起越过上限。
 - 达到 80% 后台标黄；100% 自动停剩余 AI 任务，管道继续。
 - 缓存键 = 任务 + 提示词版本 + 模型 + 输入哈希；默认 30 天。`--skip-fetch` 重跑通常 0 成本。
-- 后台「AI 辅助 → ✍️ 任务提示词」可分别编辑六段系统提示词；保存或回滚只提升该任务版本（`2026-12-16.1+summary.3` 这种格式），缓存键自动变化，无需手动清缓存。覆盖值存 `data/state/ai_prompts.json`，代码默认值仍在 `pipeline/ai/prompts.py`。
+- 后台「AI 辅助 → ✍️ 任务提示词」可分别编辑六段系统提示词；保存或回滚只提升该任务版本（`2026-12-18.1+summary.3` 这种格式），缓存键自动变化，无需手动清缓存。覆盖值存 `data/state/ai_prompts.json`，代码默认值仍在 `pipeline/ai/prompts.py`。
 - 用量落 `data/state/ai_usage.json`，审计落 `data/state/ai_audit.jsonl`。
 
 ## 6 每天看什么

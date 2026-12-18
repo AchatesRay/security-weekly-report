@@ -198,7 +198,7 @@ AI 不是第 10 步：它在第 6 步「评分分类」之后、第 7 步「摘�
 
 **成本与预算**：按 DeepSeek 2026-12-14 定价、空闲时段、缓存未命中和 1.15 余量估算，六项全开约 **¥0.65/天**；`ai.daily_budget_yuan` 是硬上限（默认 ¥3），达到 80% 后台标黄，100% 自动停 AI、管道继续。结果按「任务 + 提示词版本 + 模型 + 内容哈希」缓存 30 天，`--skip-fetch` 重跑几乎全部命中。
 
-**运行账本**：每次管道结束把六项任务的候选/调用/采纳（含分类改动数）/回退/失败、本轮花费、耗时、提示词版本与错误摘要汇成一份账本，写入 `data/state/ai_run_latest.json`；`data/state/ai_runs.jsonl` 保留最近 90 次。后台「AI 辅助」页顶部直接展示本次运行、近 7 次与异常，接口 `GET /api/config/ai_run_report` 只读。账本写入失败不影响日报。
+**运行账本**：每次管道结束把六项任务的候选/调用/采纳（含分类改动数）/回退/失败、本轮花费、耗时、提示词版本与错误摘要汇成一份账本，写入 `data/state/ai_run_latest.json`；`data/state/ai_runs.jsonl` 保留最近 90 次。后台「AI 辅助」页顶部直接展示本次运行、近 7 次与异常，接口 `GET /api/config/ai_run_report` 只读。账本写入失败不影响日报。`changed` 只对分类复核有意义（实际改分类的条数），其他任务恒为 0；digest 的 `candidates` 是本次输入的收录条目数。
 
 **启用方式**：在后台「🔑 接口与密钥」页填写 DeepSeek API Key 与 API 地址（也可写 `.env`），在「AI 辅助」页把 `ai.enabled` 改为 `true` 即可；**密钥只写 `config/secrets.json`（后台页面负责写入）或 `.env`，绝不写进 `settings.json`**。后台保存的密钥优先于 `.env` 同名变量。
 
@@ -762,11 +762,18 @@ python scripts/report_diff.py compare `
 | `cache_ttl_days` | `30` | 结果缓存有效期；0 表示不读缓存 |
 | `tasks` | 六项均 `on` | 六项任务各自 `off` / `on`；旧配置里的 `shadow` 会被自动当作 `on` |
 | `thresholds.review_min/max` | `50` / `85` | 灰区二审分数带 |
-| `thresholds.summary_min/max_chars` | `120` / `280` | AI 摘要长度目标 |
 | `thresholds.quality_mark_below` | `70` | 正文质检低于此分进后台抽查队列 |
 | `thresholds.category_min_confidence` | `0.75` | 分类复核自动改分类所需置信度 |
 | `thresholds.dedup_auto_merge` | `0.9` | 自动合并所需置信度 |
 | `thresholds.dedup_max_pairs` | `150` | 每日最多比较的边界对数 |
+
+> **AI 摘要不设字数上限**：`validate_summary` 只校验完整句、套话、URL、证据句与数字事实，不再因超长回退；
+> 提示词要求“长度按内容需要”。数字校验会把 `December 16` ↔ `12月16日`、`$58 million` ↔ `5800万`、
+> `Seventy-three percent` ↔ `73%` 这类英译中写法视为等价，原文中确实不存在的数字仍会被拒绝。
+>
+> **正文质检的 score 方向**：`100` = 正文干净完整，`0` = 基本不可用；输入因 8000 字上限被截断时
+> 会传 `article_truncated=true`，提示词明确不把输入截断算作正文 `truncated`。质检固定 `temperature=0`，
+> 同一篇正文的分数应可复现。
 
 翻译本期不接 AI：`pipeline/steps/translator.py` 保持百度/腾讯渠道不变，`ai.tasks` 中没有翻译项。
 

@@ -93,17 +93,38 @@ class SchemaTest(unittest.TestCase):
         self.summary = ("2026年12月，研究人员披露 CVE-2026-1234，影响约30%的部署，"
                         "预计2027年修复。该问题涉及广泛使用的组件，建议尽快排查。") * 4
         self.summary = self.summary[:200]
-        if self.summary[-1] not in "。！？；":
-            self.summary = self.summary[:-1] + "。"
+        self.summary = self.summary[:self.summary.rfind("。") + 1]
 
     def test_summary_accepts_supported_numbers(self):
         got = schemas.validate_summary({
             "summary": self.summary,
             "evidence": [{"quote": "研究人员披露 CVE-2026-1234"}],
             "confidence": 0.8,
-        }, self.source, 120, 280)
+        }, self.source)
         self.assertIn("CVE-2026-1234", got["summary"])
         self.assertTrue(got["evidence"])
+
+    def test_summary_has_no_length_limit(self):
+        long_summary = self.summary * 6
+        got = schemas.validate_summary({
+            "summary": long_summary,
+            "evidence": [{"quote": "研究人员披露 CVE-2026-1234"}],
+            "confidence": 0.8,
+        }, self.source)
+        self.assertEqual(got["summary"], long_summary)
+
+    def test_summary_accepts_localized_date_money_percent(self):
+        source = ("On December 16, the company reported $58 million in losses; "
+                  "Seventy-three percent of deployments were affected. "
+                  "Britain's regulator fined Marriott £18.4 million in 2020.")
+        summary = ("12月16日，该公司报告损失5800万美元；73%的部署受影响。"
+                   "英国监管机构2020年对其罚款1840万英镑。")
+        got = schemas.validate_summary({
+            "summary": summary,
+            "evidence": [{"quote": "On December 16, the company reported"}],
+            "confidence": 0.9,
+        }, source)
+        self.assertEqual(got["summary"], summary)
 
     def test_summary_rejects_unsupported_number(self):
         with self.assertRaises(ValueError):
@@ -111,7 +132,7 @@ class SchemaTest(unittest.TestCase):
                 "summary": self.summary.replace("30%", "99%"),
                 "evidence": [{"quote": "研究人员披露 CVE-2026-1234"}],
                 "confidence": 0.8,
-            }, self.source, 120, 280)
+            }, self.source)
 
     def test_digest_requires_real_ids(self):
         items = [{"item_id": "a", "title": "甲", "ai_summary": "30% 的部署受影响"},
@@ -127,6 +148,22 @@ class SchemaTest(unittest.TestCase):
             "trend": "趋势",
             "watchlist": [],
         }, items)
+        self.assertEqual(len(got["bullets"]), 3)
+
+    def test_digest_accepts_localized_numbers(self):
+        items = [{"item_id": "a", "title": "December 16 attack costs $58 million",
+                  "ai_summary": "Seventy-three percent of servers were hit"}]
+        got = schemas.validate_digest({
+            "headline": "今日要点",
+            "bullets": [
+                {"text": "12月16日攻击造成5800万美元损失，73%服务器受影响",
+                 "item_ids": ["a"]},
+                {"text": "乙有更新", "item_ids": ["b"]},
+                {"text": "丙有更新", "item_ids": ["c"]},
+            ],
+            "trend": "趋势",
+            "watchlist": [],
+        }, [items[0], {"item_id": "b"}, {"item_id": "c"}])
         self.assertEqual(len(got["bullets"]), 3)
 
 
@@ -168,17 +205,14 @@ class SummaryTaskTest(unittest.TestCase):
     def _cfg(self, task="on"):
         return {"enabled": True, "api_key": "sk-test",
                 "tasks": {"summary": task}, "max_input_chars": 8000,
-                "concurrency": 2,
-                "thresholds": {"summary_min_chars": 120,
-                               "summary_max_chars": 280}}
+                "concurrency": 2, "thresholds": {}}
 
     def test_on_changes_summary_and_keeps_extractive(self):
         item = self._item()
         summary = ("2026年12月，研究人员披露 CVE-2026-1234，影响约30%的部署，"
                    "预计2027年修复。建议尽快排查。") * 5
         summary = summary[:200]
-        if summary[-1] not in "。！？；":
-            summary = summary[:-1] + "。"
+        summary = summary[:summary.rfind("。") + 1]
         with mock.patch.object(tasks, "_rolling_first_seen", return_value={}), \
                 mock.patch.object(tasks, "chat_json", return_value={
                     "summary": summary,
@@ -190,16 +224,6 @@ class SummaryTaskTest(unittest.TestCase):
         self.assertEqual(item["ai_summary_kind"], "ai_rewrite")
         self.assertEqual(item["ai_summary_extractive"], "旧摘要")
         self.assertEqual(stats["applied"], 1)
-
-
-class SummaryTargetTest(unittest.TestCase):
-    def test_summary_target_uses_ai_thresholds(self):
-        cfg = {"thresholds": {"summary_min_chars": 120,
-                             "summary_max_chars": 500}}
-        normal = {"category": "② 威胁情报与攻防对抗"}
-        short = {"category": "④ 政策法规与标准框架"}
-        self.assertEqual(tasks._summary_target(normal, cfg), (120, 500))
-        self.assertEqual(tasks._summary_target(short, cfg), (100, 400))
 
 
 if __name__ == "__main__":
