@@ -163,6 +163,8 @@ def chat_json(task: str, payload: dict, *, max_tokens: int = 600,
     try:
         choice = (data.get("choices") or [{}])[0]
         content = (choice.get("message") or {}).get("content") or ""
+        if str(choice.get("finish_reason") or "") == "length":
+            raise ValueError("输出被 max_tokens 截断")
         parsed = parse_json_object(content)
     except Exception as exc:
         ledger.release(estimate)

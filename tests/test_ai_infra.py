@@ -192,6 +192,26 @@ class ClientTest(unittest.TestCase):
             self.assertEqual(second, {"ok": True})
             self.assertEqual(post.call_count, 1)
 
+    def test_truncated_output_raises_clear_error(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            settings = Path(tmp) / "settings.json"
+            _write_settings(settings)
+            with mock.patch.dict(os.environ, {"DEEPSEEK_API_KEY": "sk-test"}):
+                cfg = load_ai_config(settings)
+            cache = AICache(Path(tmp) / "cache.json")
+            ledger = BudgetLedger(Path(tmp) / "usage.json")
+            response = {
+                "model": "deepseek-flash",
+                "choices": [{"message": {"content": '{"summary": "写到一半'},
+                             "finish_reason": "length"}],
+                "usage": {"prompt_tokens": 100, "completion_tokens": 900},
+            }
+            with mock.patch.object(client, "_post_json", return_value=response):
+                with self.assertRaises(client.AIError) as ctx:
+                    client.chat_json("summary", {"x": 1}, config=cfg,
+                                     cache=cache, ledger=ledger)
+            self.assertIn("max_tokens", str(ctx.exception))
+
 
 class SummaryTaskTest(unittest.TestCase):
     def _item(self):

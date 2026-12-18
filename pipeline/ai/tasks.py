@@ -148,7 +148,7 @@ def _summary_one(item: dict, cfg: dict) -> dict:
         "original_summary": _truncate(item.get("ai_summary") or item.get("summary"), 500),
         "article": _truncate(source, int(cfg.get("max_input_chars", 8000))),
     }
-    result = chat_json("summary", payload, max_tokens=900,
+    result = chat_json("summary", payload, max_tokens=2000,
                     config=cfg, item_ids=[item.get("item_id", "")])
     if result is None:
         raise AIError("任务关闭或预算不足")
