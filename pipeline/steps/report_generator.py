@@ -126,6 +126,14 @@ def _parse_day(value) -> datetime | None:
         return None
 
 
+def _display_order(items: list[dict]) -> list[dict]:
+    """列表展示顺序：按发布时间倒序；同日按相关性分降序，无日期垫底。"""
+    def key(it: dict):
+        day = _parse_day(it.get("published_date")) or _parse_day(it.get("first_seen"))
+        return (day is not None, day or datetime.min, _rank_key(it))
+    return sorted(items, key=key, reverse=True)
+
+
 def _is_fresh(item: dict, cutoff: datetime) -> bool:
     day = (_parse_day(item.get("published_date"))
            or _parse_day(item.get("first_seen")))
@@ -727,7 +735,10 @@ def generate_report():
     env = Environment(loader=FileSystemLoader(str(TEMPLATES_DIR)),
                       autoescape=True)
     template = env.get_template("weekly_report.html")
-    brief_items = build_brief_items(json_items, cat_index, edition)
+    # 列表展示顺序：分组不变，每个主题内按发布时间倒序（同日按相关性分降序）；
+    # 头条仍取原相关性排序的首条，不随展示顺序变化。
+    display_items = _display_order(accepted_items) + _display_order(json_review)
+    brief_items = build_brief_items(display_items, cat_index, edition)
     brief_meta = build_brief_meta(
         json_items, groups, edition, total_count, review_count,
         window_days, now.strftime("%Y-%m-%d %H:%M"))
