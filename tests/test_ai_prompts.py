@@ -78,6 +78,7 @@ class PromptStoreTest(unittest.TestCase):
     def test_summary_prompt_has_no_length_cap(self):
         prompt = prompts.DEFAULT_SYSTEM_PROMPTS["summary"]
         self.assertIn("不设字数上限", prompt)
+        self.assertIn("不要写 URL", prompt)
         self.assertNotIn("150–280", prompt)
 
     def test_quality_prompt_defines_score_scale(self):

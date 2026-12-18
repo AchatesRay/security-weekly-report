@@ -16,7 +16,7 @@ from pipeline.utils import PROJECT_ROOT, atomic_write
 
 # 基础版本号：未被后台覆盖的任务沿用它；被覆盖的任务在缓存键里拼上
 # ``+<task>.<n>``，这样单任务改提示词不会影响其他任务的缓存。
-PROMPT_VERSION = "2026-12-18.1"
+PROMPT_VERSION = "2026-12-18.2"
 PROMPT_STORE_PATH = PROJECT_ROOT / "data" / "state" / "ai_prompts.json"
 PROMPT_SCHEMA = 1
 PROMPT_MIN_CHARS = 20
@@ -35,7 +35,8 @@ DEFAULT_SYSTEM_PROMPTS = {
     "summary": _COMMON + (
         "任务：把文章改写成中文摘要。要求："
         "1) 用完整句子，先讲发生了什么，再讲为什么重要；"
-        "2) 保留关键主体、动作、影响，不写“本文/小编/点击”等套话；"
+        "2) 保留关键主体、动作、影响，不写“本文/小编/点击”等套话，"
+        "也不要写 URL、链接或引用地址；"
         "3) 数字、日期、金额、百分比尽量保留原文写法（英文原文就写 "
         "December 16、$58 million、Seventy-three percent 这类形式）；"
         "如确需换算成中文写法，必须与原文数值一致；"
