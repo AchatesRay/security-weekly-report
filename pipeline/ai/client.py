@@ -13,7 +13,7 @@ import httpx
 
 from . import audit, budget
 from .cache import AICache, cache_key
-from .config import effective_mode, resolve_model
+from .config import effective_mode, resolve_model_runtime
 from .prompts import build_user_prompt, get_prompt_version, get_system_prompt
 from .schemas import parse_json_object
 
@@ -44,10 +44,11 @@ def test_connection(config: dict | None = None,
     from .config import load_ai_config
 
     cfg = config or load_ai_config()
-    if not cfg.get("api_key"):
-        return False, "未配置 DEEPSEEK_API_KEY（请写入 .env 或 config/secrets.json）"
+    spec = resolve_model_runtime(cfg, model=model) if model else resolve_model_runtime(cfg)
+    if not spec.get("api_key"):
+        return False, "未配置 API Key（请在「接口与密钥」页填写全局密钥，或为该模型单独配置）"
     payload = {
-        "model": str(model or cfg["model"]),
+        "model": spec["model"],
         "messages": [
             {"role": "system", "content": "只输出 JSON。"},
             {"role": "user", "content": '返回 {"ok":true}'},
@@ -57,16 +58,16 @@ def test_connection(config: dict | None = None,
         "temperature": 0,
         "stream": False,
     }
-    if cfg.get("provider") == "deepseek":
+    if spec.get("provider") == "deepseek":
         payload["thinking"] = {"type": "disabled"}
-    url = str(cfg["base_url"]).rstrip("/") + "/chat/completions"
+    url = spec["base_url"].rstrip("/") + "/chat/completions"
     try:
-        data = _post_json(url, payload, _headers(cfg["api_key"]),
+        data = _post_json(url, payload, _headers(spec["api_key"]),
                           float(cfg.get("timeout", 60)))
         content = (data.get("choices") or [{}])[0].get(
             "message", {}).get("content", "")
         parse_json_object(content)
-        return True, "连接成功"
+        return True, f"连接成功（{spec['model']}）"
     except Exception as exc:  # noqa: BLE001 — 测试连接要把错误原样告诉后台
         return False, f"{type(exc).__name__}: {exc}"
 
@@ -87,9 +88,11 @@ def chat_json(task: str, payload: dict, *, max_tokens: int = 600,
     mode = effective_mode(cfg, task)
     if not cfg.get("enabled") or mode == "off":
         return None
-    if not cfg.get("api_key"):
+    spec = resolve_model_runtime(cfg, task=task)
+    model = spec["model"]
+    if not spec.get("api_key"):
         if raise_errors:
-            raise AIError("未配置 DEEPSEEK_API_KEY")
+            raise AIError("未配置 API Key")
         return None
 
     cache = cache or AICache()
@@ -100,8 +103,15 @@ def chat_json(task: str, payload: dict, *, max_tokens: int = 600,
     temp = float(cfg.get("temperature", 0.2)
                  if temperature is None else temperature)
     # 分任务模型路由：模型名参与缓存键，切换某个任务的模型只失效该任务缓存。
-    model = resolve_model(cfg, task)
-    key = cache_key(task, prompt_version, model,
+    # 若该模型配了独立协议/地址，把路由也纳入缓存键，避免同名模型指向
+    # 不同端点时复用旧结果；使用全局配置时保持原缓存键不变。
+    route_tag = []
+    if spec.get("provider") != str(cfg.get("provider") or "deepseek"):
+        route_tag.append(str(spec.get("provider") or ""))
+    if spec["base_url"].rstrip("/") != str(cfg.get("base_url") or "").rstrip("/"):
+        route_tag.append(spec["base_url"])
+    cache_model = model + ("|" + "|".join(route_tag) if route_tag else "")
+    key = cache_key(task, prompt_version, cache_model,
                     {"system": system, "user": user, "temperature": temp})
 
     cached = cache.get(key, int(cfg.get("cache_ttl_days", 30)))
@@ -125,16 +135,16 @@ def chat_json(task: str, payload: dict, *, max_tokens: int = 600,
         "temperature": temp,
         "stream": False,
     }
-    if cfg.get("provider") == "deepseek":
+    if spec.get("provider") == "deepseek":
         body["thinking"] = {"type": "disabled"}
-    url = str(cfg["base_url"]).rstrip("/") + "/chat/completions"
+    url = spec["base_url"].rstrip("/") + "/chat/completions"
     started = time.monotonic()
     last_error = None
     attempts = int(cfg.get("max_retries", 2)) + 1
     data = None
     for attempt in range(attempts):
         try:
-            data = _post_json(url, body, _headers(cfg["api_key"]),
+            data = _post_json(url, body, _headers(spec["api_key"]),
                               float(cfg.get("timeout", 60)))
             break
         except AIError as exc:

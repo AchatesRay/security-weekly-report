@@ -85,8 +85,11 @@ def _ai_flags() -> dict:
     try:
         from .config import load_ai_config
         cfg = load_ai_config()
+        has_model_key = any(
+            isinstance(m, dict) and m.get("has_own_key")
+            for m in (cfg.get("models") or []))
         return {"ai_enabled": bool(cfg.get("enabled")),
-                "key_present": bool(cfg.get("api_key"))}
+                "key_present": bool(cfg.get("api_key")) or has_model_key}
     except Exception:
         return {"ai_enabled": None, "key_present": None}
 

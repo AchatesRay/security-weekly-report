@@ -25,6 +25,10 @@ TASK_LABELS = {
 
 DEFAULT_TASKS = {name: "on" for name in TASK_NAMES}
 
+# deepseek = 原生协议（请求体带 thinking 字段）；openai = 通用 OpenAI 兼容协议。
+SUPPORTED_PROVIDERS = ("deepseek", "openai")
+MODEL_KEY_SECRET_FIELD = "ai_model_keys"
+
 DEFAULT_AI_CONFIG = {
     "enabled": False,
     "provider": "deepseek",
@@ -39,6 +43,9 @@ DEFAULT_AI_CONFIG = {
     "max_input_chars": 8000,
     "cache_ttl_days": 30,
     "tasks": DEFAULT_TASKS,
+    # 模型清单：每项 {name, label?, provider?, base_url?}；API Key 不进 settings，
+    # 单独存在 secrets.json 的 ai_model_keys 里，未配则回退全局密钥。
+    "models": [],
     # 分任务模型路由：留空/未列出的任务沿用全局 model。
     "task_models": {},
     "thresholds": {
@@ -62,26 +69,91 @@ def _deep_merge(base: dict, patch: dict) -> dict:
     return out
 
 
+def _read_secrets_dict() -> dict:
+    try:
+        data = json.loads(Path(SECRETS_PATH).read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else {}
+    except Exception:
+        return {}
+
+
 def _read_secret() -> str:
     """后台保存在 secrets.json 的密钥优先，环境变量仅作回退。
 
     这样后台「接口与密钥」页填写后能立即覆盖旧的 .env 值，不必重启服务；
     同时保留无后台环境（纯 .env 部署）的兼容性。
     """
-    try:
-        data = json.loads(Path(SECRETS_PATH).read_text(encoding="utf-8"))
-    except Exception:
-        data = {}
-    if isinstance(data, dict):
-        direct = data.get("deepseek_api_key") or data.get("DEEPSEEK_API_KEY")
-        if isinstance(direct, str) and direct.strip():
-            return direct.strip()
-        nested = data.get("deepseek")
-        if isinstance(nested, dict):
-            value = nested.get("api_key") or nested.get("key")
-            if isinstance(value, str) and value.strip():
-                return value.strip()
+    data = _read_secrets_dict()
+    direct = data.get("deepseek_api_key") or data.get("DEEPSEEK_API_KEY")
+    if isinstance(direct, str) and direct.strip():
+        return direct.strip()
+    nested = data.get("deepseek")
+    if isinstance(nested, dict):
+        value = nested.get("api_key") or nested.get("key")
+        if isinstance(value, str) and value.strip():
+            return value.strip()
     return os.environ.get("DEEPSEEK_API_KEY", "").strip()
+
+
+def _read_model_keys() -> dict:
+    """读取 secrets.json 里按模型名保存的专属 API Key（明文只在运行期内存里）。"""
+    raw = _read_secrets_dict().get(MODEL_KEY_SECRET_FIELD)
+    out = {}
+    if isinstance(raw, dict):
+        for name, value in raw.items():
+            if (isinstance(name, str) and name.strip()
+                    and isinstance(value, str) and value.strip()):
+                out[name.strip()] = value.strip()
+    return out
+
+
+def _normalize_models(raw_models, default_model: str, global_key: str,
+                      model_keys: dict) -> list[dict]:
+    """把 settings.ai.models 归一成运行期清单，并注入每个模型的实际密钥。
+
+    合法条目保留 name/label/provider/base_url；未配独立地址/协议/密钥的模型
+    在运行时回退全局 ai 配置。清单为空或未包含全局模型时自动补上全局模型，
+    保证后台永远有可选项。
+    """
+    models: list[dict] = []
+    seen: set[str] = set()
+
+    def _append(name: str, label: str = "", provider: str = "",
+                base_url: str = "") -> None:
+        if not name or len(name) > 100 or any(ch.isspace() for ch in name):
+            return
+        if name in seen:
+            return
+        seen.add(name)
+        provider = (provider or "").strip().lower()
+        if provider not in SUPPORTED_PROVIDERS:
+            provider = ""
+        base_url = (base_url or "").strip().rstrip("/")
+        if not (base_url.startswith("http://") or base_url.startswith("https://")):
+            base_url = ""
+        own_key = model_keys.get(name, "")
+        models.append({
+            "name": name,
+            "label": (label or "").strip()[:60],
+            "provider": provider,
+            "base_url": base_url,
+            "api_key": own_key or global_key,
+            "has_own_key": bool(own_key),
+        })
+
+    if isinstance(raw_models, list):
+        for item in raw_models:
+            if isinstance(item, str):
+                item = {"name": item}
+            if not isinstance(item, dict):
+                continue
+            _append(str(item.get("name") or "").strip(),
+                    str(item.get("label") or ""),
+                    str(item.get("provider") or ""),
+                    str(item.get("base_url") or ""))
+    if default_model and default_model not in seen:
+        _append(default_model)
+    return models
 
 
 def _positive(value, fallback):
@@ -128,10 +200,17 @@ def load_ai_config(settings_path: Path | str | None = None) -> dict:
     cfg["max_retries"] = int(_nonnegative(cfg.get("max_retries"), 2))
     cfg["max_input_chars"] = int(_positive(cfg.get("max_input_chars"), 8000))
     cfg["cache_ttl_days"] = int(_nonnegative(cfg.get("cache_ttl_days"), 30))
+    provider = str(cfg.get("provider") or "deepseek").strip().lower()
+    cfg["provider"] = provider if provider in SUPPORTED_PROVIDERS else "deepseek"
     cfg["api_key"] = _read_secret()
     cfg["key_present"] = bool(cfg["api_key"])
     cfg["enabled"] = bool(cfg.get("enabled"))
     cfg["thinking"] = bool(cfg.get("thinking", False))
+    cfg["models"] = _normalize_models(
+        cfg.get("models"), str(cfg.get("model") or "deepseek-flash").strip(),
+        cfg["api_key"], _read_model_keys())
+    if cfg["models"] and any(m.get("has_own_key") for m in cfg["models"]):
+        cfg["key_present"] = True
 
     tasks = cfg.get("tasks") if isinstance(cfg.get("tasks"), dict) else {}
     clean_tasks = {}
@@ -169,9 +248,58 @@ def resolve_model(cfg: dict, task: str) -> str:
     return override or str(cfg.get("model") or "deepseek-flash").strip()
 
 
+def get_model_entry(cfg: dict, name: str) -> dict | None:
+    models = cfg.get("models") if isinstance(cfg.get("models"), list) else []
+    for entry in models:
+        if isinstance(entry, dict) and entry.get("name") == name:
+            return entry
+    return None
+
+
+def resolve_model_runtime(cfg: dict, task: str | None = None,
+                          model: str | None = None) -> dict:
+    """解析某任务/模型实际使用的接口配置。
+
+    模型清单中的 provider/base_url/api_key 优先，未配置或模型不在清单中
+    时逐项回退全局 ai 配置。返回的 api_key 只用于运行期请求，不得进后台响应。
+    """
+    if model:
+        name = str(model).strip()
+    elif task:
+        name = resolve_model(cfg, task)
+    else:
+        name = str(cfg.get("model") or "deepseek-flash").strip()
+    entry = get_model_entry(cfg, name) or {}
+    provider = str(entry.get("provider") or cfg.get("provider") or "deepseek").strip().lower()
+    if provider not in SUPPORTED_PROVIDERS:
+        provider = "deepseek"
+    base_url = str(entry.get("base_url") or cfg.get("base_url")
+                   or "https://api.deepseek.com").strip().rstrip("/")
+    api_key = str(entry.get("api_key") or cfg.get("api_key") or "").strip()
+    return {
+        "model": name,
+        "provider": provider,
+        "base_url": base_url,
+        "api_key": api_key,
+        "has_own_base_url": bool(entry.get("base_url")),
+        "has_own_key": bool(entry.get("has_own_key")),
+    }
+
+
 def public_config(cfg: dict | None = None) -> dict:
     """供后台展示：密钥只返回是否已配置。"""
     cfg = cfg or load_ai_config()
+    public_models = []
+    for entry in cfg.get("models") or []:
+        if not isinstance(entry, dict):
+            continue
+        public_models.append({
+            "name": entry.get("name", ""),
+            "label": entry.get("label", ""),
+            "provider": entry.get("provider", ""),
+            "base_url": entry.get("base_url", ""),
+            "has_own_key": bool(entry.get("has_own_key")),
+        })
     return {
         "enabled": bool(cfg.get("enabled")),
         "provider": cfg.get("provider", "deepseek"),
@@ -186,7 +314,10 @@ def public_config(cfg: dict | None = None) -> dict:
         "max_input_chars": cfg.get("max_input_chars", 8000),
         "cache_ttl_days": cfg.get("cache_ttl_days", 30),
         "tasks": dict(cfg.get("tasks") or {}),
+        "models": public_models,
         "task_models": dict(cfg.get("task_models") or {}),
         "thresholds": dict(cfg.get("thresholds") or {}),
-        "key_present": bool(cfg.get("api_key")),
+        "key_present": bool(cfg.get("api_key")) or any(
+            m.get("has_own_key") for m in cfg.get("models") or []
+            if isinstance(m, dict)),
     }

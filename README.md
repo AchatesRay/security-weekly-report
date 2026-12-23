@@ -8,11 +8,11 @@
 - **两阶段评分过滤** — 先快速筛掉无关内容，再完整评分分类，确保报告质量
 - **主题分类导航** — 顶部筛选条分两行：上行「收录 / 收藏 / 待复核」切换内容范围，下行「全部 + 6 个主题」（①AI/LLM 安全、②威胁情报与攻防对抗、③漏洞态势与供应链安全、④政策法规与标准框架、⑤产业动态与技术趋势、⑥数据安全与隐私保护）单行横滑筛选，主题计数随范围联动；每个主题分组内按发布时间倒序（同日按相关性分降序），最新在最上面；⑦ 产业与商业动态仍参与评分与后台「待复核」，但主题权重只有 0.15，不上报告页（`HIDDEN_REPORT_CATEGORIES`）
 - **摘要生成（可接 AI）** — 默认抽取式摘要（先洗掉网页噪声，再摘取最值得看的**一整段连续内容**，按句边界收尾），无需外部 API；开启 AI 后只对当天新增 + 待复核重写，失败回退抽取式，并标注「AI 提炼 / 自动提炼 / 原文节选」
-- **AI 增强段（可选，默认关闭）** — 在评分分类之后、摘要之前挂一个不编号的增强段：摘要重写、日报综述、灰区二审、分类复核、正文质检、同事件去重；无影子模式，打开即按分级规则生效，失败不中止管道，日预算硬上限；支持 `ai.task_models` 按任务路由不同模型。今日要点为 **3 篇精选 + 10 条事件**（精选覆盖不同信源与主题，可原地「换一篇」），默认折叠
+- **AI 增强段（可选，默认关闭）** — 在评分分类之后、摘要之前挂一个不编号的增强段：摘要重写、日报综述、灰区二审、分类复核、正文质检、同事件去重；无影子模式，打开即按分级规则生效，失败不中止管道，日预算硬上限；支持 `ai.task_models` 按任务路由不同模型，后台「模型列表」可添加多个模型并为每个模型单独配置协议/API 地址/Key（缺省回退全局）。今日要点为 **3 篇精选 + 10 条事件**（精选覆盖不同信源与主题，可原地「换一篇」），默认折叠
 - **自动翻译** — 非中文的**标题与摘要**自动翻译为中文（**仅百度翻译**；腾讯云 TMT 接口已失效并已清理；**正文保持原文**）
 - **报告页站内搜索** — 筛选条顶部搜索框实时过滤标题/摘要/来源/分类/日期/分数；支持 `源:`、`类:`、`分:`、`after:`/`before:` 限定、`"短语"` 与 `-排除`，多个条件 AND；`/` 或 `Ctrl/⌘+K` 聚焦，`Esc` 清空；搜索词写入 `?q=`，刷新/转发保持
 - **双栏阅读工作台** — 桌面左索引右常驻正文；移动端单栏列表 + 全屏阅读层，底部固定「收藏 / 标记 / 返回」，系统返回键可关闭详情；正文末尾唯一的「阅读原文」入口在新标签页打开原站全文，原页阅读位置不受影响；桌面/移动共用同一份响应式 HTML；列表行显示发布日期（`M.D`），当日新增条目带 `new` 标记
-- **管理后台** — Web 界面管理信源、摘要/翻译/AI 等运行参数、管道启停；信源表每行显示今日抓取状态，并在下方给出「上次成功时间 · 近 14 天产出」，可直接切换日更/周更；顶部统计另列「窗口中零产出」个数。翻译页固定只显示百度渠道，并对照「当前配置」与上次运行实际使用；「AI 辅助」页可切换六项任务、为每个任务单独指定模型、看今日费用与错误，待复核条目的 AI 审核建议与「采纳/忽略」反馈在报告页直接展示；新增「标注洞察」只读看板，汇总标注分布、AI 反馈与模型/任务花费。主题分类不在后台编辑，定义与顺序以 `config/categories.json` 文件内顺序为准
+- **管理后台** — Web 界面管理信源、摘要/翻译/AI 等运行参数、管道启停；信源表每行显示今日抓取状态，并在下方给出「上次成功时间 · 近 14 天产出」，可直接切换日更/周更；顶部统计另列「窗口中零产出」个数。翻译页固定只显示百度渠道，并对照「当前配置」与上次运行实际使用；「AI 辅助」页可切换六项任务、维护模型清单（添加模型并为单个模型配置接口与密钥）、为每个任务从列表选择模型、看今日费用与错误，待复核条目的 AI 审核建议与「采纳/忽略」反馈在报告页直接展示；新增「标注洞察」只读看板，汇总标注分布、AI 反馈与模型/任务花费。主题分类不在后台编辑，定义与顺序以 `config/categories.json` 文件内顺序为准
 - **文章收藏** — 详情页一键收藏，自动生成标签（分类 / CVE / 领域词 / 关键词），收藏内容以完整快照独立存放，可在「我的收藏」页搜索、筛选、改标签、写备注、删除与导出
 - **预压缩** — 报告 HTML 与 manifest 自动 gzip 预压缩；单篇 JSON 交给传输层压缩
 - **日更 + 14 天滚动窗口** — 新条目按天累加，`first_seen` 落在窗口内的条目持续展示；`python app.py retention` 清理超期数据（不备份，`data/favorites/` 不受影响）
@@ -196,7 +196,7 @@ AI 不是第 10 步：它在第 6 步「评分分类」之后、第 7 步「摘�
 
 **默认状态**：`ai.enabled=false`；打开后六项任务默认 `on`，不再有影子模式。分级规则：摘要与综述直接进报告；正文质检只记录；分类置信度 ≥ `category_min_confidence` 才改并保留原值；灰区二审只给建议、不改收录；去重置信度 ≥ `dedup_auto_merge` 才合并。
 
-**分任务模型路由**：`ai.task_models` 可为六项任务分别指定模型名（留空回退全局 `ai.model`）；模型名进入请求体与缓存键，切模型自动不复用旧结果；账本逐任务记录实际 `model`。同一套 provider/base_url/密钥；预算估算仍按统一 DeepSeek 保守价（不区分模型）。
+**模型清单与分任务路由**：后台「AI 辅助 → 🧩 模型列表」可添加/删除多个模型；每项支持 `name`、显示名、接口类型（`deepseek` 原生 / `openai` 兼容，留空沿用全局）、独立 API 地址与独立 API Key（Key 存 `config/secrets.json` 的 `ai_model_keys`，缺省回退全局地址与全局密钥）。`ai.task_models` 可为六项任务从模型清单里选模型（留空回退全局 `ai.model`）；模型名（自定义路由时附 provider/地址）进入请求体与缓存键，切模型/换端点自动不复用旧结果；账本逐任务记录实际 `model`。预算估算仍按统一 DeepSeek 保守价（不区分模型）。
 
 **数据边界**：公开报告只允许出现 `ai_summary`、`ai_summary_kind`、`digest`，以及**待复核条目的精简 `ai_review`**（仅 `verdict` / `reason` / `confidence`，页面标「AI 审核建议 · 仅供参考」）；登录用户可在建议块旁点「采纳 / 忽略」，经 `POST /api/ai_feedback` 只追加写 `data/state/ai_feedback.jsonl`，未登录只读、不显示按钮。完整 `evidence` / `risk` 与 `ai_category`、`content_quality`、`dedup_ai` 只写 `classified_items.json` 与后台状态，绝不进 `reports/`。分类复核在置信度达标时可直接改 `category` 字段，原值保留在 `category_before_ai`。发给模型的内容只有标题、摘要/净化正文、候选分类、来源名；不送 URL、评分、阈值、密钥与原始 HTML。
 
@@ -204,7 +204,7 @@ AI 不是第 10 步：它在第 6 步「评分分类」之后、第 7 步「摘�
 
 **运行账本**：每次管道结束把六项任务的候选/调用/采纳（含分类改动数）/回退/失败、本轮花费、耗时、实际模型、提示词版本与错误摘要汇成一份账本，写入 `data/state/ai_run_latest.json`；`data/state/ai_runs.jsonl` 保留最近 90 次。后台「AI 辅助」页顶部直接展示本次运行、近 7 次与异常，接口 `GET /api/config/ai_run_report` 只读。账本写入失败不影响日报。`changed` 只对分类复核有意义（实际改分类的条数），其他任务恒为 0；digest 的 `candidates` 是本次输入的收录条目数。
 
-**启用方式**：在后台「🔑 接口与密钥」页填写 DeepSeek API Key 与 API 地址（也可写 `.env`），在「AI 辅助」页把 `ai.enabled` 改为 `true` 即可；**密钥只写 `config/secrets.json`（后台页面负责写入）或 `.env`，绝不写进 `settings.json`**。后台保存的密钥优先于 `.env` 同名变量。
+**启用方式**：在后台「🔑 接口与密钥」页填写全局 API Key 与 API 地址（也可写 `.env`），在「AI 辅助」页把 `ai.enabled` 改为 `true` 即可；需要接入其他厂商时，在「AI 辅助 → 🧩 模型列表」添加模型并填写其接口类型/API 地址/Key（留空项回退全局）。**密钥只写 `config/secrets.json`（全局字段或 `ai_model_keys`）或 `.env`，绝不写进 `settings.json`**。后台保存的密钥优先于 `.env` 同名变量。
 
 **提示词在线编辑**：后台「AI 辅助」页的「✍️ 任务提示词」卡片可分别编辑六项任务的系统提示词；保存后下一次 AI 调用即生效，该任务版本自动 +1（缓存键含版本，旧结果自动失效），并可一键回滚上一版。覆盖值存 `data/state/ai_prompts.json`（不随部署包覆盖）；代码默认值仍在 `pipeline/ai/prompts.py`，删除该文件即全部回到默认。
 
@@ -529,7 +529,7 @@ python scripts/report_diff.py compare `
 
 | 分组 | 字段 | 用途 |
 |---|---|---|
-| AI | DeepSeek API Key、API 地址 | AI 增强段；地址写入 `settings.ai.base_url` |
+| AI | 全局 DeepSeek API Key、默认 API 地址；模型专属 Key 在「AI 辅助 → 模型列表」填写 | AI 增强段；全局地址写入 `settings.ai.base_url`，模型专属 Key 写入 `secrets.json` 的 `ai_model_keys` |
 | 翻译 | 百度 APPID / 密钥 | 唯一翻译渠道（腾讯云 TMT 已失效并清理） |
 | 可选 API | Semantic Scholar API Key、GitHub Token | 提高接口频率限制，不填也能运行 |
 
@@ -537,8 +537,10 @@ python scripts/report_diff.py compare `
 「从 .env 导入已有密钥」可一键把环境变量迁移到后台管理。**后台保存的密钥优先于 `.env` 同名变量**，
 保存后下一次管道运行生效，不需要重启后台。
 
-相关接口：`GET /api/config/credentials`（只回状态）、`PUT /api/config/credentials`
-（`values` / `clear`）、`POST /api/config/credentials/import_env`（仅返回导入了哪些字段）。
+相关接口：`GET /api/config/credentials`（只回状态，含 `ai_model_keys` 模型密钥是否已配置）、
+`PUT /api/config/credentials`（`values` / `clear`，以及 `ai_model_keys` / `clear_ai_model_keys`）、
+`POST /api/config/credentials/import_env`（仅返回导入了哪些字段）。
+`POST /api/config/ai_test` 可带 `{"model":"模型名"}` 测试指定模型。模型专属 Key 与全局一样只返回配置状态、不回显明文；清除后回退全局密钥。
 
 ### 设置 (`config/settings.json`)
 
@@ -546,6 +548,7 @@ python scripts/report_diff.py compare `
 
 > **密钥一律不写入此文件。** 百度 / DeepSeek / Semantic Scholar /
 > GitHub 的密钥统一在后台「🔑 接口与密钥」页填写，写入 `config/secrets.json`；
+> 模型专属 Key 也存于 `secrets.json` 的 `ai_model_keys`，不写 settings。
 > 也兼容 `.env` 环境变量。后台保存设置时会按白名单裁剪字段，未声明的键
 > （含历史上的 `tencent_secret_*`）会被直接丢弃。
 
@@ -769,9 +772,10 @@ python scripts/report_diff.py compare `
 | 配置项 | 默认值 | 说明 |
 |---|---|---|
 | `enabled` | `false` | 总开关；关闭时不产生任何 AI 调用 |
-| `provider` / `model` | `deepseek` / `deepseek-flash` | OpenAI 兼容渠道与全局默认模型名 |
-| `task_models` | `{}` | 按任务覆盖模型名（summary/digest/review/category/quality/dedup）；留空回退全局 `model`；模型进缓存键与账本 |
-| `base_url` | `https://api.deepseek.com` | 可替换代理地址 |
+| `provider` / `model` | `deepseek` / `deepseek-flash` | 全局默认协议（`deepseek` 原生 / `openai` 兼容）与默认模型名 |
+| `models` | `[]` | 模型清单：每项 `{name, label?, provider?, base_url?}`；后台「AI 辅助 → 模型列表」维护，单模型可覆盖协议/地址；专属 Key 存 `secrets.json` 的 `ai_model_keys` |
+| `task_models` | `{}` | 按任务覆盖模型名（summary/digest/review/category/quality/dedup），从 `models` 选择；留空回退全局 `model`；模型（自定义路由时含协议/地址）进缓存键与账本 |
+| `base_url` | `https://api.deepseek.com` | 全局默认 API 地址（可替换代理）；模型未单独配置时使用 |
 | `thinking` | `false` | 关闭思考模式，控制输出 token |
 | `temperature` | `0.2` | 非思考模式下的采样温度 |
 | `timeout` / `max_retries` | `60` / `2` | 单次超时与仅对 429/5xx/网络错误的重试次数 |

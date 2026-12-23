@@ -253,6 +253,15 @@ def _read_credentials_for_write() -> dict:
     return data
 
 
+def _model_key_name(value) -> str:
+    if not isinstance(value, str):
+        raise ConfigValidationError("模型名必须是字符串")
+    name = value.strip()
+    if not name or len(name) > 100 or any(ch.isspace() for ch in name):
+        raise ConfigValidationError("模型名必须非空、不超过 100 字符且不含空白字符")
+    return name
+
+
 def _credential_status() -> dict:
     """只返回配置状态，绝不返回密钥明文。"""
     data: dict = {}
@@ -291,9 +300,17 @@ def _credential_status() -> dict:
             "configured": bool(secret_value or env_value),
             "source": source,
         }
+    raw_model_keys = data.get("ai_model_keys")
+    model_keys = {}
+    if isinstance(raw_model_keys, dict):
+        for name, value in raw_model_keys.items():
+            if (isinstance(name, str) and name.strip()
+                    and isinstance(value, str) and value.strip()):
+                model_keys[name.strip()] = {"configured": True}
     return {
         "ok": True,
         "fields": fields,
+        "ai_model_keys": model_keys,
         "storage": "config/secrets.json",
         "file_error": file_error,
         "clear_supported": True,
@@ -329,15 +346,26 @@ def _save_secrets_file(data: dict) -> None:
         pass
 
 
-def _write_credentials(values: dict, clear: list) -> dict:
+def _write_credentials(values: dict, clear: list,
+                       ai_model_keys: dict | None = None,
+                       clear_ai_model_keys: list | None = None) -> dict:
     if values is None:
         values = {}
     if clear is None:
         clear = []
+    if ai_model_keys is None:
+        ai_model_keys = {}
+    if clear_ai_model_keys is None:
+        clear_ai_model_keys = []
     if not isinstance(values, dict):
         raise ConfigValidationError("values 必须是对象")
     if not isinstance(clear, list) or not all(isinstance(x, str) for x in clear):
         raise ConfigValidationError("clear 必须是字符串数组")
+    if not isinstance(ai_model_keys, dict):
+        raise ConfigValidationError("ai_model_keys 必须是对象")
+    if (not isinstance(clear_ai_model_keys, list)
+            or not all(isinstance(x, str) for x in clear_ai_model_keys)):
+        raise ConfigValidationError("clear_ai_model_keys 必须是字符串数组")
     unknown = [x for x in list(values) + list(clear) if x not in _CREDENTIAL_SPEC]
     if unknown:
         raise ConfigValidationError(f"未知的密钥字段: {sorted(set(unknown))}")
@@ -361,10 +389,29 @@ def _write_credentials(values: dict, clear: list) -> dict:
         data[spec["secret"]] = _validate_credential_value(raw_value)
         updated.append(field_id)
 
-    if updated or cleared:
+    existing_model_keys = data.get("ai_model_keys")
+    model_key_map = dict(existing_model_keys) if isinstance(existing_model_keys, dict) else {}
+    cleared_models, updated_models = [], []
+    for raw_name in clear_ai_model_keys:
+        name = _model_key_name(raw_name)
+        if name in model_key_map:
+            model_key_map.pop(name, None)
+            cleared_models.append(name)
+    for raw_name, raw_key in ai_model_keys.items():
+        name = _model_key_name(raw_name)
+        model_key_map[name] = _validate_credential_value(raw_key)
+        updated_models.append(name)
+    if model_key_map:
+        data["ai_model_keys"] = model_key_map
+    else:
+        data.pop("ai_model_keys", None)
+
+    if updated or cleared or updated_models or cleared_models:
         _save_secrets_file(data)
     status = _credential_status()
-    status.update({"updated": updated, "cleared": cleared})
+    status.update({"updated": updated, "cleared": cleared,
+                   "updated_model_keys": updated_models,
+                   "cleared_model_keys": cleared_models})
     return status
 
 
@@ -560,6 +607,7 @@ _ALLOWED_SETTINGS_SPEC = {
         "max_input_chars": int,
         "cache_ttl_days": int,
         "tasks": dict,
+        "models": list,
         "task_models": dict,
         "thresholds": dict,
     },
@@ -600,15 +648,74 @@ def _sanitize_rolling(rolling: dict) -> dict:
     return clean
 
 
+def _sanitize_ai_models(models: list) -> list[dict]:
+    """校验模型清单：每项 {name, label?, provider?, base_url?}，密钥不在此处。"""
+    if not isinstance(models, list):
+        raise ConfigValidationError("ai.models 必须是数组")
+    if len(models) > 30:
+        raise ConfigValidationError("ai.models 最多 30 个模型")
+    clean_models: list[dict] = []
+    seen: set[str] = set()
+    for item in models:
+        if isinstance(item, str):
+            item = {"name": item}
+        if not isinstance(item, dict):
+            raise ConfigValidationError("ai.models 的条目必须是对象")
+        name = item.get("name")
+        if not isinstance(name, str) or not name.strip():
+            raise ConfigValidationError("ai.models.name 不能为空")
+        name = name.strip()
+        if len(name) > 100 or any(ch.isspace() for ch in name):
+            raise ConfigValidationError(f"ai.models.name 过长或包含空白字符: {name[:30]}")
+        if name in seen:
+            raise ConfigValidationError(f"ai.models 存在重复模型名: {name}")
+        seen.add(name)
+        entry: dict = {"name": name}
+        label = item.get("label")
+        if label is not None:
+            if not isinstance(label, str):
+                raise ConfigValidationError(f"ai.models[{name}].label 必须是字符串")
+            label = label.strip()
+            if len(label) > 60:
+                raise ConfigValidationError(f"ai.models[{name}].label 过长（上限 60 字）")
+            if label:
+                entry["label"] = label
+        provider = item.get("provider")
+        if provider is not None:
+            if not isinstance(provider, str):
+                raise ConfigValidationError(f"ai.models[{name}].provider 必须是字符串")
+            provider = provider.strip().lower()
+            if provider:
+                if provider not in ("deepseek", "openai"):
+                    raise ConfigValidationError(
+                        f"ai.models[{name}].provider 只支持 deepseek/openai")
+                entry["provider"] = provider
+        base_url = item.get("base_url")
+        if base_url is not None:
+            if not isinstance(base_url, str):
+                raise ConfigValidationError(f"ai.models[{name}].base_url 必须是字符串")
+            base_url = base_url.strip()
+            if base_url:
+                if not (base_url.startswith("http://") or base_url.startswith("https://")):
+                    raise ConfigValidationError(
+                        f"ai.models[{name}].base_url 必须以 http:// 或 https:// 开头")
+                if len(base_url) > 500 or any(ch.isspace() for ch in base_url):
+                    raise ConfigValidationError(
+                        f"ai.models[{name}].base_url 过长或包含空白字符")
+                entry["base_url"] = base_url.rstrip("/")
+        clean_models.append(entry)
+    return clean_models
+
+
 def _sanitize_ai(ai: dict) -> dict:
     """AI 段的二级嵌套校验：任务模式、阈值与数值范围。"""
     if not isinstance(ai, dict):
         raise ConfigValidationError("ai 必须是对象")
     clean = dict(ai)
     clean.pop("shadow_mode", None)   # 影子模式已取消，旧配置不再保留
-    provider = str(clean.get("provider") or "deepseek")
-    if provider not in ("deepseek",):
-        raise ConfigValidationError("ai.provider 目前只支持 deepseek")
+    provider = str(clean.get("provider") or "deepseek").strip().lower()
+    if provider not in ("deepseek", "openai"):
+        raise ConfigValidationError("ai.provider 只支持 deepseek/openai")
     clean["provider"] = provider
     if "base_url" in clean:
         base_url = str(clean.get("base_url") or "").strip()
@@ -645,6 +752,9 @@ def _sanitize_ai(ai: dict) -> dict:
                 raise ConfigValidationError(f"ai.tasks.{key} 只能是 off/on")
             clean_tasks[key] = mode
         clean["tasks"] = clean_tasks
+    models = clean.get("models")
+    if models is not None:
+        clean["models"] = _sanitize_ai_models(models)
     task_models = clean.get("task_models")
     if task_models is not None:
         if not isinstance(task_models, dict):
@@ -1404,7 +1514,10 @@ class ConfigHandler(http.server.SimpleHTTPRequestHandler):
 
     def _put_credentials(self):
         data = json.loads(read_body(self))
-        result = _write_credentials(data.get("values") or {}, data.get("clear") or [])
+        result = _write_credentials(
+            data.get("values") or {}, data.get("clear") or [],
+            data.get("ai_model_keys") or {},
+            data.get("clear_ai_model_keys") or [])
         send_json(self, result)
 
     def _post_import_env_credentials(self):
@@ -1579,7 +1692,9 @@ class ConfigHandler(http.server.SimpleHTTPRequestHandler):
 
     def _post_ai_test(self):
         from pipeline.ai.client import test_connection
-        ok, message = test_connection()
+        data = self._read_json_body(self)
+        model = str(data.get("model") or "").strip()
+        ok, message = test_connection(model=model or None)
         send_json(self, {"ok": ok, "message": message})
 
     def _pipeline_status(self):

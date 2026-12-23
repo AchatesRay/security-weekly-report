@@ -350,9 +350,10 @@ td .btn-icon:hover { color:var(--danger); background:var(--danger-soft); }
       </div>
 
       <div class="card">
-        <div class="card-title">🤖 AI（DeepSeek）</div>
+        <div class="card-title">🤖 AI（全局默认）</div>
+        <div class="card-desc" style="margin-bottom:10px">这里的接口地址与 Key 是所有模型的默认配置；单个模型可在「🤖 AI 辅助」页的「🧩 模型列表」里单独覆盖地址、协议与 Key。</div>
         <div class="form-group" style="margin-bottom:14px">
-          <label>API 地址</label>
+          <label>默认 API 地址</label>
           <input type="text" id="credAiBaseUrl" placeholder="https://api.deepseek.com" autocomplete="off">
         </div>
         <div class="cred-row">
@@ -363,10 +364,10 @@ td .btn-icon:hover { color:var(--danger); background:var(--danger-soft); }
           </div>
         </div>
         <div class="flex gap" style="align-items:center;flex-wrap:wrap">
-          <button class="btn btn-outline btn-sm" onclick="testAI('credTestBtn')" id="credTestBtn">测试 DeepSeek 连接</button>
+          <button class="btn btn-outline btn-sm" onclick="testAI('credTestBtn')" id="credTestBtn">测试全局默认模型连接</button>
           <span class="text-muted" style="font-size:12px">先保存密钥再测试；会真实调用一次模型（约几十 token）</span>
         </div>
-        <div class="card-desc" style="margin:10px 0 0">AI 开关、模型与六项任务模式在「🤖 AI 辅助」页设置。</div>
+        <div class="card-desc" style="margin:10px 0 0">AI 开关、模型清单、分任务模型与六项任务模式在「🤖 AI 辅助」页设置。</div>
       </div>
 
       <div class="card">
@@ -421,7 +422,7 @@ td .btn-icon:hover { color:var(--danger); background:var(--danger-soft); }
     <!-- Tab: AI 辅助 -->
     <div class="tab-content" id="tab-ai">
       <div class="page-title">🤖 AI 辅助</div>
-      <div class="page-desc">控制六项 AI 能力的开关；判断类任务按分级规则生效或只给建议；API 地址与密钥在「🔑 接口与密钥」页统一填写</div>
+      <div class="page-desc">控制六项 AI 能力的开关；判断类任务按分级规则生效或只给建议；模型清单与分任务路由在下方管理，全局 API 地址与密钥在「🔑 接口与密钥」页填写</div>
       <div class="card">
         <div class="flex gap mb" style="align-items:center;flex-wrap:wrap">
           <span class="status-badge" id="aiStateBadge">读取中…</span>
@@ -434,9 +435,9 @@ td .btn-icon:hover { color:var(--danger); background:var(--danger-soft); }
             <label>总开关</label>
             <select id="aiEnabled"><option value="false">关闭</option><option value="true">启用</option></select>
           </div>
-          <div class="form-group" style="max-width:190px">
-            <label>模型</label>
-            <input type="text" id="aiModel" placeholder="deepseek-flash">
+          <div class="form-group" style="max-width:240px">
+            <label>全局默认模型</label>
+            <select id="aiModel"></select>
           </div>
           <div class="form-group" style="max-width:130px">
             <label>日预算（元）</label>
@@ -446,10 +447,30 @@ td .btn-icon:hover { color:var(--danger); background:var(--danger-soft); }
         <div class="card-desc" id="aiUsage">今日用量读取中…</div>
       </div>
       <div class="card">
-        <div class="card-title">任务模式与模型路由</div>
-        <div class="card-desc">六项任务只有关闭/生效两态：摘要与综述进报告；质检只记录；分类置信度达标才改；二审只给建议；去重高置信度才合并。每项任务可单独指定模型，留空则用上方全局模型；模型名会进入缓存键，换模型只失效该任务缓存。</div>
+        <div class="flex gap mb" style="align-items:center;flex-wrap:wrap">
+          <div class="card-title" style="margin:0">🧩 模型列表</div>
+          <span class="text-muted" id="aiModelSummary" style="font-size:12px"></span>
+          <button class="btn btn-outline btn-sm" onclick="addAIModelRow()" style="margin-left:auto">➕ 添加模型</button>
+        </div>
+        <div class="card-desc">在这里添加可用模型并保存；每项可单独设置接口类型、API 地址与 Key（留空则沿用「接口与密钥」页的全局配置）。保存后，全局默认模型和六项任务都从下拉列表选择。</div>
         <table style="width:100%;font-size:13px">
-          <thead><tr><th style="text-align:left">任务</th><th style="text-align:left">模式</th><th style="text-align:left">模型（留空=全局）</th><th style="text-align:left">上次运行</th></tr></thead>
+          <thead><tr>
+            <th style="text-align:left">模型名 *</th><th style="text-align:left">显示名</th>
+            <th style="text-align:left">接口类型</th><th style="text-align:left">API 地址（留空=全局）</th>
+            <th style="text-align:left">API Key（留空=全局）</th><th style="text-align:left">操作</th>
+          </tr></thead>
+          <tbody id="aiModelBody"></tbody>
+        </table>
+        <div class="flex gap" style="align-items:center;margin-top:10px">
+          <button class="btn btn-primary btn-sm" onclick="saveAIModels()">保存模型列表</button>
+          <span class="text-muted" style="font-size:12px">模型名须与接口实际名称一致（如 deepseek-flash / qwen-plus），不能含空格；测试使用已保存配置。</span>
+        </div>
+      </div>
+      <div class="card">
+        <div class="card-title">任务模式与模型路由</div>
+        <div class="card-desc">六项任务只有关闭/生效两态：摘要与综述进报告；质检只记录；分类置信度达标才改；二审只给建议；去重高置信度才合并。每项任务可从模型列表选择，留空则用上方全局默认模型；模型名会进入缓存键，换模型只失效该任务缓存。</div>
+        <table style="width:100%;font-size:13px">
+          <thead><tr><th style="text-align:left">任务</th><th style="text-align:left">模式</th><th style="text-align:left">模型（留空=全局默认）</th><th style="text-align:left">上次运行</th></tr></thead>
           <tbody id="aiTaskBody"></tbody>
         </table>
       </div>
@@ -1182,6 +1203,179 @@ function _aiLastText(name) {
   return parts.length ? parts.join('，') : '已完成';
 }
 
+function _aiModelList() {
+  var c = (_aiStatus && _aiStatus.config) || {};
+  var list = Array.isArray(c.models) ? c.models.slice() : [];
+  if (!list.length) {
+    list = [{ name: c.model || 'deepseek-flash', label: '', provider: '', base_url: '', has_own_key: false }];
+  }
+  return list;
+}
+
+function _aiModelOptions(selected, emptyLabel) {
+  var list = _aiModelList();
+  var html = '';
+  if (emptyLabel) {
+    html += '<option value=""' + (!selected ? ' selected' : '') + '>' + esc(emptyLabel) + '</option>';
+  }
+  var seen = {};
+  list.forEach(function(m) {
+    var name = m.name || '';
+    if (!name || seen[name]) return;
+    seen[name] = true;
+    var label = m.label ? (m.label + '（' + name + '）') : name;
+    html += '<option value="' + esc(name) + '"' + (name === selected ? ' selected' : '') + '>'
+      + esc(label) + '</option>';
+  });
+  if (selected && !seen[selected]) {
+    html += '<option value="' + esc(selected) + '" selected>' + esc(selected) + '（未在模型列表中）</option>';
+  }
+  return html;
+}
+
+function _aiModelRowHtml(name, label, provider, baseUrl, hasOwnKey) {
+  var provOpts = ['', 'deepseek', 'openai'].map(function(p) {
+    var text = p === '' ? '沿用全局' : (p === 'deepseek' ? 'DeepSeek' : 'OpenAI 兼容');
+    return '<option value="' + p + '"' + (p === provider ? ' selected' : '') + '>' + text + '</option>';
+  }).join('');
+  var keyBadge = hasOwnKey
+    ? '<span class="status-badge on ai-model-key-badge">自有密钥</span>'
+    : '<span class="status-badge off ai-model-key-badge">沿用全局</span>';
+  var clearBtn = hasOwnKey
+    ? '<button class="btn btn-outline btn-sm ai-model-clear-key" onclick="markAIModelKeyClear(this)" title="保存后清除该模型自有密钥，回退全局密钥">清除密钥</button>'
+    : '';
+  return '<tr data-model-row data-original-name="' + esc(name) + '" data-clear-key="0">'
+    + '<td><input type="text" class="ai-model-name" value="' + esc(name) + '" placeholder="如 deepseek-reasoner" style="width:150px"></td>'
+    + '<td><input type="text" class="ai-model-label" value="' + esc(label) + '" placeholder="可留空" style="width:120px"></td>'
+    + '<td><select class="ai-model-provider" style="width:120px">' + provOpts + '</select></td>'
+    + '<td><input type="text" class="ai-model-base" value="' + esc(baseUrl) + '" placeholder="留空沿用全局地址" style="width:200px"></td>'
+    + '<td><div class="flex gap" style="align-items:center;gap:6px">'
+    + '<input type="password" class="ai-model-key" placeholder="' + (hasOwnKey ? '已配置，留空不变' : '留空沿用全局密钥') + '" autocomplete="new-password" spellcheck="false" style="width:140px">'
+    + keyBadge + clearBtn + '</div></td>'
+    + '<td><div class="flex gap" style="gap:6px">'
+    + '<button class="btn btn-outline btn-sm" onclick="testAIModel(this)">测试</button>'
+    + '<button class="btn btn-outline btn-sm" onclick="removeAIModelRow(this)">移除</button>'
+    + '</div></td></tr>';
+}
+
+function renderAIModelRows() {
+  var body = document.getElementById('aiModelBody');
+  if (!body) return;
+  var models = _aiModelList();
+  var own = 0;
+  body.innerHTML = models.map(function(m) {
+    if (m.has_own_key) own++;
+    return _aiModelRowHtml(m.name || '', m.label || '', m.provider || '', m.base_url || '', !!m.has_own_key);
+  }).join('');
+  var summary = document.getElementById('aiModelSummary');
+  if (summary) summary.textContent = models.length + ' 个模型' + (own ? '，其中 ' + own + ' 个使用自有密钥' : '');
+}
+
+function addAIModelRow() {
+  var body = document.getElementById('aiModelBody');
+  if (!body) return;
+  body.insertAdjacentHTML('beforeend', _aiModelRowHtml('', '', '', '', false));
+  var rows = body.querySelectorAll('tr');
+  if (rows.length) {
+    var input = rows[rows.length - 1].querySelector('.ai-model-name');
+    if (input) input.focus();
+  }
+}
+
+function removeAIModelRow(btn) {
+  var row = btn.closest('tr');
+  if (row) row.remove();
+}
+
+function markAIModelKeyClear(btn) {
+  var row = btn.closest('tr');
+  if (!row) return;
+  row.dataset.clearKey = '1';
+  var badge = row.querySelector('.ai-model-key-badge');
+  if (badge) { badge.className = 'status-badge warn ai-model-key-badge'; badge.textContent = '保存后清除'; }
+  btn.disabled = true;
+  btn.textContent = '待清除';
+  var input = row.querySelector('.ai-model-key');
+  if (input) input.placeholder = '保存后回退全局密钥';
+}
+
+function collectAIModels() {
+  var rows = document.querySelectorAll('#aiModelBody tr');
+  var models = [], keys = {}, clearKeys = [], names = [], seen = {};
+  for (var i = 0; i < rows.length; i++) {
+    var row = rows[i];
+    var nameEl = row.querySelector('.ai-model-name');
+    var name = nameEl ? nameEl.value.trim() : '';
+    if (!name) { toast('第 ' + (i + 1) + ' 行模型名不能为空', 'error'); return null; }
+    if (/\s/.test(name) || name.length > 100) {
+      toast('模型名「' + name + '」不能含空格且不超过 100 字', 'error'); return null;
+    }
+    if (seen[name]) { toast('模型名重复：' + name, 'error'); return null; }
+    seen[name] = true; names.push(name);
+    var labelEl = row.querySelector('.ai-model-label');
+    var provEl = row.querySelector('.ai-model-provider');
+    var baseEl = row.querySelector('.ai-model-base');
+    var entry = { name: name };
+    var label = labelEl ? labelEl.value.trim() : '';
+    if (label) entry.label = label;
+    var provider = provEl ? provEl.value : '';
+    if (provider) entry.provider = provider;
+    var baseUrl = baseEl ? baseEl.value.trim() : '';
+    if (baseUrl) {
+      if (!/^https?:\/\//i.test(baseUrl)) {
+        toast('模型「' + name + '」的 API 地址必须以 http:// 或 https:// 开头', 'error'); return null;
+      }
+      entry.base_url = baseUrl;
+    }
+    models.push(entry);
+    var keyEl = row.querySelector('.ai-model-key');
+    var keyVal = keyEl ? keyEl.value.trim() : '';
+    if (keyVal) keys[name] = keyVal;
+    else if (row.dataset.clearKey === '1') clearKeys.push(name);
+  }
+  _aiModelList().forEach(function(m) {
+    var n = m.name;
+    if (n && names.indexOf(n) === -1 && clearKeys.indexOf(n) === -1) clearKeys.push(n);
+  });
+  return { models: models, keys: keys, clearKeys: clearKeys };
+}
+
+function saveAIModels() {
+  var collected = collectAIModels();
+  if (!collected) return;
+  api('PUT', '/api/config/settings', { settings: { ai: { models: collected.models } } }).then(function(r) {
+    if (!r.ok) throw new Error(r.error || '保存模型列表失败');
+    if (Object.keys(collected.keys).length || collected.clearKeys.length) {
+      return api('PUT', '/api/config/credentials', {
+        ai_model_keys: collected.keys,
+        clear_ai_model_keys: collected.clearKeys,
+      }).then(function(cr) {
+        if (!cr.ok) throw new Error(cr.error || '保存模型密钥失败');
+        return r;
+      });
+    }
+    return r;
+  }).then(function() {
+    toast('模型列表已保存，下次运行管道生效', 'success');
+    loadAIStatus();
+    loadCredentials();
+  }).catch(function(e) { toast(e.message || '保存失败', 'error'); });
+}
+
+function testAIModel(btn) {
+  var row = btn.closest('tr');
+  var nameEl = row ? row.querySelector('.ai-model-name') : null;
+  var model = nameEl ? nameEl.value.trim() : '';
+  if (!model) { toast('请先填写模型名', 'error'); return; }
+  var old = btn.textContent;
+  btn.disabled = true; btn.textContent = '测试中…';
+  api('POST', '/api/config/ai_test', { model: model }).then(function(r) {
+    toast(r.message || (r.ok ? '连接成功' : '连接失败'), r.ok ? 'success' : 'error');
+  }).catch(function() { toast('测试请求失败', 'error'); }).then(function() {
+    btn.disabled = false; btn.textContent = old;
+  });
+}
+
 function renderAIStatus() {
   var c = (_aiStatus && _aiStatus.config) || {};
   var u = (_aiStatus && _aiStatus.usage) || {};
@@ -1191,9 +1385,14 @@ function renderAIStatus() {
     badge.className = 'status-badge ' + (c.enabled && c.key_present ? 'on' : 'off');
   }
   var keyEl = document.getElementById('aiKeyState');
-  if (keyEl) keyEl.textContent = c.key_present ? '密钥已配置（不显示）' : '未配置 DEEPSEEK_API_KEY';
+  if (keyEl) keyEl.textContent = c.key_present ? '密钥已配置（不显示）' : '未配置 API Key（全局或模型均为空）';
   var el = document.getElementById('aiEnabled'); if (el) el.value = String(!!c.enabled);
-  el = document.getElementById('aiModel'); if (el) el.value = c.model || 'deepseek-flash';
+  var modelSel = document.getElementById('aiModel');
+  if (modelSel) {
+    var currentModel = c.model || 'deepseek-flash';
+    modelSel.innerHTML = _aiModelOptions(currentModel, '');
+    modelSel.value = currentModel;
+  }
   el = document.getElementById('aiBudget'); if (el) el.value = c.daily_budget_yuan || 3;
   var usageEl = document.getElementById('aiUsage');
   if (usageEl) {
@@ -1202,10 +1401,11 @@ function renderAIStatus() {
       + ' / 预算 ¥' + limit.toFixed(2) + '；剩余 ¥' + Number(u.remaining_yuan || (limit - cost)).toFixed(3)
       + (u.budget_exhausted ? '（预算已耗尽，AI 已停）' : '');
   }
+  renderAIModelRows();
   var body = document.getElementById('aiTaskBody');
   if (body) {
     var tasks = c.tasks || {};
-    var models = c.task_models || {};
+    var taskModels = c.task_models || {};
     body.innerHTML = Object.keys(AI_TASK_LABELS).map(function(name) {
       var mode = tasks[name] || 'off';
       return '<tr><td>' + AI_TASK_LABELS[name] + '</td><td>'
@@ -1214,8 +1414,9 @@ function renderAIStatus() {
             return '<option value="' + m + '"' + (m === mode ? ' selected' : '') + '>'
               + (m === 'off' ? '关闭' : '生效') + '</option>';
           }).join('') + '</select></td><td>'
-        + '<input type="text" id="aiTaskModel_' + name + '" placeholder="' + esc(c.model || 'deepseek-flash')
-        + '" value="' + esc(models[name] || '') + '" style="width:150px"></td>'
+        + '<select class="ai-task-model" id="aiTaskModel_' + name + '" style="width:190px">'
+        + _aiModelOptions(taskModels[name] || '', '跟随全局（' + (c.model || 'deepseek-flash') + '）')
+        + '</select></td>'
         + '<td class="text-muted">' + _aiLastText(name) + '</td></tr>';
     }).join('');
   }
@@ -1487,9 +1688,10 @@ function saveAISettings() {
     var mv = mel ? mel.value.trim() : '';
     if (mv) taskModels[name] = mv;
   });
+  var modelSel = document.getElementById('aiModel');
   var ai = {
     enabled: document.getElementById('aiEnabled').value === 'true',
-    model: document.getElementById('aiModel').value.trim() || 'deepseek-flash',
+    model: (modelSel && modelSel.value.trim()) || 'deepseek-flash',
     daily_budget_yuan: parseFloat(document.getElementById('aiBudget').value) || 3,
     tasks: tasks,
     task_models: taskModels,
@@ -1564,11 +1766,12 @@ function rollbackAIPrompt(task) {
 
 function testAI(btnId) {
   var btn = document.getElementById(btnId || 'aiTestBtn');
+  var oldLabel = btn ? btn.textContent : '';
   if (btn) { btn.disabled = true; btn.textContent = '测试中…'; }
   api('POST', '/api/config/ai_test', {}).then(function(r) {
     toast(r.message || (r.ok ? '连接成功' : '连接失败'), r.ok ? 'success' : 'error');
   }).catch(function() { toast('测试请求失败', 'error'); }).then(function() {
-    if (btn) { btn.disabled = false; btn.textContent = '测试连接'; }
+    if (btn) { btn.disabled = false; btn.textContent = oldLabel; }
   });
 }
 

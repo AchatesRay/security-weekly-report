@@ -127,6 +127,7 @@
     "enabled": true,
     "provider": "deepseek",
     "model": "deepseek-flash",
+    "models": [],
     "task_models": {},
     "base_url": "https://api.deepseek.com",
     "thinking": false,

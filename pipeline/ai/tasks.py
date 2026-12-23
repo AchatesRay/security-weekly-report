@@ -22,7 +22,8 @@ from ..utils.fingerprint import fingerprint_text, hamming64, simhash64
 from . import audit
 from .budget import BudgetLedger
 from .client import AIError, chat_json
-from .config import TASK_LABELS, effective_mode, load_ai_config
+from .config import (TASK_LABELS, effective_mode, load_ai_config,
+                     resolve_model_runtime)
 from .prompts import get_prompt_version
 from .schemas import (validate_categories, validate_dedup, validate_digest,
                       validate_quality, validate_review, validate_summary)
@@ -164,7 +165,8 @@ def rewrite_summaries(items: list[dict], cfg: dict | None = None,
     mode = effective_mode(cfg, "summary")
     stats = {"task": "summary", "mode": mode, "candidates": 0,
              "called": 0, "applied": 0, "failed": 0, "errors": []}
-    if not cfg.get("enabled") or mode == "off" or not cfg.get("api_key"):
+    if (not cfg.get("enabled") or mode == "off"
+            or not resolve_model_runtime(cfg, task="summary").get("api_key")):
         return stats
 
     rolling = _rolling_first_seen()
@@ -216,7 +218,8 @@ def build_digest(items: list[dict], edition: str,
             stats_out.update(stats)
         return result
 
-    if not cfg.get("enabled") or mode == "off" or not cfg.get("api_key"):
+    if (not cfg.get("enabled") or mode == "off"
+            or not resolve_model_runtime(cfg, task="digest").get("api_key")):
         return _done(None)
 
     accepted = [x for x in items if x.get("filter_decision") == "accepted"
@@ -593,13 +596,14 @@ def run_sidecar(items: list[dict], cfg: dict | None = None) -> dict:
     cfg = cfg or load_ai_config()
     if not cfg.get("enabled"):
         return {"enabled": False, "skipped": "ai_disabled"}
-    if not cfg.get("api_key"):
-        write_status({"sidecar": {"enabled": True, "skipped": "key_missing"}})
-        return {"enabled": True, "skipped": "key_missing"}
     modes = {name: effective_mode(cfg, name)
              for name in ("review", "category", "quality", "dedup")}
     if all(mode == "off" for mode in modes.values()):
         return {"enabled": True, "skipped": "all_tasks_off"}
+    if not any(resolve_model_runtime(cfg, task=name).get("api_key")
+               for name, mode in modes.items() if mode == "on"):
+        write_status({"sidecar": {"enabled": True, "skipped": "key_missing"}})
+        return {"enabled": True, "skipped": "key_missing"}
 
     stats = {"enabled": True, "modes": modes, "started_at":
              datetime.now().isoformat(timespec="seconds"), "tasks": {}}
