@@ -2,7 +2,7 @@
 """
 安全管理后台 — 配置服务器
 
-提供 REST API + 静态文件服务，用于管理周报系统的各项配置。
+提供 REST API + 静态文件服务，用于管理日报系统的各项配置。
 
 用法:
     python config_server.py [--project-dir DIR] [port]
@@ -13,7 +13,7 @@
 访问 http://localhost:8090/config.html
 
 安全说明（2026-09-29 加固）：
-  - 静态文件服务改为**白名单**：仅放行管理页面与周报产物，其余一律 403。
+  - 静态文件服务改为**白名单**：仅放行管理页面与日报产物，其余一律 403。
     此前直接复用 SimpleHTTPRequestHandler 会对外暴露 .env、config/ 密钥、
     docs/ 部署文档（含 SSH 凭据）、data/ 中间数据与全部源码。
   - 认证失败按来源 IP 计数并锁定；用户名/密码使用固定耗时比较。
@@ -254,12 +254,11 @@ def _read_credentials_for_write() -> dict:
 
 
 def _model_key_name(value) -> str:
-    if not isinstance(value, str):
-        raise ConfigValidationError("模型名必须是字符串")
-    name = value.strip()
-    if not name or len(name) > 100 or any(ch.isspace() for ch in name):
-        raise ConfigValidationError("模型名必须非空、不超过 100 字符且不含空白字符")
-    return name
+    from pipeline.ai.config import normalize_model_name
+    try:
+        return normalize_model_name(value)
+    except ValueError as exc:
+        raise ConfigValidationError(str(exc)) from exc
 
 
 def _credential_status() -> dict:
@@ -275,9 +274,12 @@ def _credential_status() -> dict:
         except Exception as exc:
             file_error = f"config/secrets.json 读取失败：{type(exc).__name__}"
 
+    from pipeline.ai.config import read_ai_key, read_model_keys
+
     fields = {}
     for field_id, spec in _CREDENTIAL_SPEC.items():
-        secret_value = _read_secret_value(data, spec)
+        secret_value = (read_ai_key(data) if field_id == "deepseek_api_key"
+                        else _read_secret_value(data, spec))
         env_value = ""
         for name in spec.get("env") or ():
             value = os.environ.get(name, "")
@@ -300,13 +302,8 @@ def _credential_status() -> dict:
             "configured": bool(secret_value or env_value),
             "source": source,
         }
-    raw_model_keys = data.get("ai_model_keys")
-    model_keys = {}
-    if isinstance(raw_model_keys, dict):
-        for name, value in raw_model_keys.items():
-            if (isinstance(name, str) and name.strip()
-                    and isinstance(value, str) and value.strip()):
-                model_keys[name.strip()] = {"configured": True}
+    model_keys = {name: {"configured": True}
+                  for name in read_model_keys(data)}
     return {
         "ok": True,
         "fields": fields,
@@ -650,10 +647,13 @@ def _sanitize_rolling(rolling: dict) -> dict:
 
 def _sanitize_ai_models(models: list) -> list[dict]:
     """校验模型清单：每项 {name, label?, provider?, base_url?}，密钥不在此处。"""
+    from pipeline.ai.config import (MAX_BASE_URL_LEN, MAX_MODELS,
+                                    MAX_MODEL_LABEL_LEN, SUPPORTED_PROVIDERS,
+                                    normalize_model_name)
     if not isinstance(models, list):
         raise ConfigValidationError("ai.models 必须是数组")
-    if len(models) > 30:
-        raise ConfigValidationError("ai.models 最多 30 个模型")
+    if len(models) > MAX_MODELS:
+        raise ConfigValidationError(f"ai.models 最多 {MAX_MODELS} 个模型")
     clean_models: list[dict] = []
     seen: set[str] = set()
     for item in models:
@@ -661,12 +661,10 @@ def _sanitize_ai_models(models: list) -> list[dict]:
             item = {"name": item}
         if not isinstance(item, dict):
             raise ConfigValidationError("ai.models 的条目必须是对象")
-        name = item.get("name")
-        if not isinstance(name, str) or not name.strip():
-            raise ConfigValidationError("ai.models.name 不能为空")
-        name = name.strip()
-        if len(name) > 100 or any(ch.isspace() for ch in name):
-            raise ConfigValidationError(f"ai.models.name 过长或包含空白字符: {name[:30]}")
+        try:
+            name = normalize_model_name(item.get("name"))
+        except ValueError as exc:
+            raise ConfigValidationError(f"ai.models.name 无效: {exc}") from exc
         if name in seen:
             raise ConfigValidationError(f"ai.models 存在重复模型名: {name}")
         seen.add(name)
@@ -676,8 +674,9 @@ def _sanitize_ai_models(models: list) -> list[dict]:
             if not isinstance(label, str):
                 raise ConfigValidationError(f"ai.models[{name}].label 必须是字符串")
             label = label.strip()
-            if len(label) > 60:
-                raise ConfigValidationError(f"ai.models[{name}].label 过长（上限 60 字）")
+            if len(label) > MAX_MODEL_LABEL_LEN:
+                raise ConfigValidationError(
+                    f"ai.models[{name}].label 过长（上限 {MAX_MODEL_LABEL_LEN} 字）")
             if label:
                 entry["label"] = label
         provider = item.get("provider")
@@ -686,9 +685,10 @@ def _sanitize_ai_models(models: list) -> list[dict]:
                 raise ConfigValidationError(f"ai.models[{name}].provider 必须是字符串")
             provider = provider.strip().lower()
             if provider:
-                if provider not in ("deepseek", "openai"):
+                if provider not in SUPPORTED_PROVIDERS:
                     raise ConfigValidationError(
-                        f"ai.models[{name}].provider 只支持 deepseek/openai")
+                        f"ai.models[{name}].provider 只支持 "
+                        + "/".join(SUPPORTED_PROVIDERS))
                 entry["provider"] = provider
         base_url = item.get("base_url")
         if base_url is not None:
@@ -699,7 +699,7 @@ def _sanitize_ai_models(models: list) -> list[dict]:
                 if not (base_url.startswith("http://") or base_url.startswith("https://")):
                     raise ConfigValidationError(
                         f"ai.models[{name}].base_url 必须以 http:// 或 https:// 开头")
-                if len(base_url) > 500 or any(ch.isspace() for ch in base_url):
+                if len(base_url) > MAX_BASE_URL_LEN or any(ch.isspace() for ch in base_url):
                     raise ConfigValidationError(
                         f"ai.models[{name}].base_url 过长或包含空白字符")
                 entry["base_url"] = base_url.rstrip("/")
@@ -709,13 +709,16 @@ def _sanitize_ai_models(models: list) -> list[dict]:
 
 def _sanitize_ai(ai: dict) -> dict:
     """AI 段的二级嵌套校验：任务模式、阈值与数值范围。"""
+    from pipeline.ai.config import (SUPPORTED_PROVIDERS, TASK_NAMES,
+                                    normalize_model_name)
     if not isinstance(ai, dict):
         raise ConfigValidationError("ai 必须是对象")
     clean = dict(ai)
-    clean.pop("shadow_mode", None)   # 影子模式已取消，旧配置不再保留
+    clean.pop("shadow_mode", None)
     provider = str(clean.get("provider") or "deepseek").strip().lower()
-    if provider not in ("deepseek", "openai"):
-        raise ConfigValidationError("ai.provider 只支持 deepseek/openai")
+    if provider not in SUPPORTED_PROVIDERS:
+        raise ConfigValidationError(
+            "ai.provider 只支持 " + "/".join(SUPPORTED_PROVIDERS))
     clean["provider"] = provider
     if "base_url" in clean:
         base_url = str(clean.get("base_url") or "").strip()
@@ -740,7 +743,7 @@ def _sanitize_ai(ai: dict) -> dict:
     if tasks is not None:
         if not isinstance(tasks, dict):
             raise ConfigValidationError("ai.tasks 必须是对象")
-        allowed = {"summary", "digest", "review", "category", "quality", "dedup"}
+        allowed = set(TASK_NAMES)
         clean_tasks = {}
         for key, value in tasks.items():
             if key not in allowed:
@@ -759,8 +762,7 @@ def _sanitize_ai(ai: dict) -> dict:
     if task_models is not None:
         if not isinstance(task_models, dict):
             raise ConfigValidationError("ai.task_models 必须是对象")
-        allowed_tasks = {"summary", "digest", "review", "category",
-                         "quality", "dedup"}
+        allowed_tasks = set(TASK_NAMES)
         clean_models = {}
         for key, value in task_models.items():
             if key not in allowed_tasks:
@@ -770,12 +772,14 @@ def _sanitize_ai(ai: dict) -> dict:
             if not isinstance(value, str):
                 raise ConfigValidationError(
                     f"ai.task_models.{key} 必须是字符串")
-            model = value.strip()
-            if len(model) > 100 or any(ch.isspace() for ch in model):
+            if not value.strip():
+                continue
+            try:
+                model = normalize_model_name(value)
+            except ValueError as exc:
                 raise ConfigValidationError(
-                    f"ai.task_models.{key} 过长或包含空白字符")
-            if model:
-                clean_models[key] = model
+                    f"ai.task_models.{key} 无效: {exc}") from exc
+            clean_models[key] = model
         clean["task_models"] = clean_models
     thresholds = clean.get("thresholds")
     if thresholds is not None:
@@ -1149,7 +1153,7 @@ class ConfigHandler(http.server.SimpleHTTPRequestHandler):
             return False
         abs_path = (Path(_PROJECT_DIR) / rel)
         if abs_path.is_dir():
-            # 不提供目录列举（会暴露周报文件名与目录结构）
+            # 不提供目录列举（会暴露日报文件名与目录结构）
             self.send_error(403, "Forbidden")
             return False
         return True
@@ -1162,7 +1166,7 @@ class ConfigHandler(http.server.SimpleHTTPRequestHandler):
 
     @staticmethod
     def _is_report_path(path: Path) -> bool:
-        """判断是否为周报文件，用于添加缓存头"""
+        """判断是否为日报文件，用于添加缓存头"""
         name = path.name
         return name.startswith("Security_Reports") or name.startswith("data_")
 
@@ -1993,7 +1997,7 @@ def main():
     else:
         print("[CONFIG] 警告: 认证未启用，请设置 CONFIG_USERNAME/CONFIG_PASSWORD 环境变量")
         print("[CONFIG] 当前配置: 任何可访问此端口的人均可完全控制配置")
-        print("[CONFIG] 静态文件已限制为白名单（管理页面 + 周报产物），密钥与源码不可直接下载")
+        print("[CONFIG] 静态文件已限制为白名单（管理页面 + 日报产物），密钥与源码不可直接下载")
 
     if _PROJECT_DIR != SERVER_DIR.parent:
         print(f"[CONFIG] 注意: 项目目录被指定为 {_PROJECT_DIR}")

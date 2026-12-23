@@ -16,21 +16,13 @@ from pathlib import Path
 from ..utils import (AI_RUN_CURRENT_PATH, AI_RUN_LATEST_PATH, AI_RUNS_PATH,
                      atomic_write, atomic_write_text)
 from .budget import usage_status
+from .config import TASK_LABELS, TASK_NAMES
 from .prompts import get_prompt_version
 
 CST = timezone(timedelta(hours=8))
 _LOCK = threading.Lock()
 HISTORY_LIMIT = 90
-
-TASK_ORDER = ("summary", "digest", "review", "category", "quality", "dedup")
-TASK_LABELS = {
-    "summary": "摘要重写",
-    "digest": "日报综述",
-    "review": "灰区二审",
-    "category": "分类复核",
-    "quality": "正文质检",
-    "dedup": "同事件去重",
-}
+TASK_ORDER = TASK_NAMES
 _STATUS_LABELS = {
     "ok": "完成",
     "warn": "有失败",
@@ -85,11 +77,8 @@ def _ai_flags() -> dict:
     try:
         from .config import load_ai_config
         cfg = load_ai_config()
-        has_model_key = any(
-            isinstance(m, dict) and m.get("has_own_key")
-            for m in (cfg.get("models") or []))
         return {"ai_enabled": bool(cfg.get("enabled")),
-                "key_present": bool(cfg.get("api_key")) or has_model_key}
+                "key_present": bool(cfg.get("key_present"))}
     except Exception:
         return {"ai_enabled": None, "key_present": None}
 

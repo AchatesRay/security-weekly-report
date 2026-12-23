@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """文章收藏 — 存储、自动标签与导出
 
-设计要点（与周报生产链路解耦）：
+设计要点（与日报生产链路解耦）：
   - 每篇收藏是 data/favorites/<id>.json 的完整快照，不依赖每周被覆盖的
-    reports/data_*.json；周报更新或原文失效后，收藏页仍能看到当时的内容。
+    reports/data_*.json；日报更新或原文失效后，收藏页仍能看到当时的内容。
   - 不维护总索引文件：列表直接扫描目录，避免“索引与文章不一致”。几百篇
     规模下扫描成本可以忽略。
   - 正文来自外部网站且收藏页与后台同源，入库前必须用白名单再净化一次。
@@ -332,7 +332,7 @@ class FavoritesStore:
                 record[key] = 0
 
         raw_html = _clean_text(payload.get("content_html") or "", 2_000_000)
-        # 周报里的图片已本地化为 /reports/assets/...；直接按文章 URL 补全会把它们
+        # 日报里的图片已本地化为 /reports/assets/...；直接按文章 URL 补全会把它们
         # 变成外站地址，因此先换成保留域名，净化后再换回本地路径。
         protected = re.sub(
             r"(src\s*=\s*[\"'])/reports/assets/img/",
@@ -354,7 +354,7 @@ class FavoritesStore:
         return record
 
     def _localize_images(self, fid: str, html_text: str) -> tuple[str, list[str]]:
-        """把周报里已本地化的图片复制进收藏目录，并改写为收藏资源地址"""
+        """把日报里已本地化的图片复制进收藏目录，并改写为收藏资源地址"""
         if not html_text or "<img" not in html_text:
             return html_text, []
         try:

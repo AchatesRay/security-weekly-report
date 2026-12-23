@@ -1,6 +1,6 @@
-"""OpenAI 兼容客户端（DeepSeek）。
+"""OpenAI 兼容客户端（支持 deepseek / openai 协议）。
 
-所有 AI 任务都从这里走：预算预检 → 缓存 → HTTP → JSON 解析 → 记账 → 审计。
+AI 任务调用统一走这里：预算预检 → 缓存 → HTTP → JSON 解析 → 记账 → 审计。
 调用失败抛 ``AIError``，由任务层统一捕获并回退，绝不让管道中止。
 """
 
@@ -27,6 +27,26 @@ def _headers(api_key: str) -> dict:
             "Content-Type": "application/json"}
 
 
+def _endpoint(base_url: str) -> str:
+    return str(base_url or "").rstrip("/") + "/chat/completions"
+
+
+def _build_chat_body(model: str, messages: list[dict], *,
+                     max_tokens: int, temperature: float,
+                     provider: str | None) -> dict:
+    body = {
+        "model": model,
+        "messages": messages,
+        "response_format": {"type": "json_object"},
+        "max_tokens": int(max_tokens),
+        "temperature": float(temperature),
+        "stream": False,
+    }
+    if str(provider or "") == "deepseek":
+        body["thinking"] = {"type": "disabled"}
+    return body
+
+
 def _post_json(url: str, payload: dict, headers: dict, timeout: float) -> dict:
     with httpx.Client(timeout=timeout) as client:
         response = client.post(url, json=payload, headers=headers)
@@ -46,21 +66,13 @@ def test_connection(config: dict | None = None,
     cfg = config or load_ai_config()
     spec = resolve_model_runtime(cfg, model=model) if model else resolve_model_runtime(cfg)
     if not spec.get("api_key"):
-        return False, "未配置 API Key（请在「接口与密钥」页填写全局密钥，或为该模型单独配置）"
-    payload = {
-        "model": spec["model"],
-        "messages": [
-            {"role": "system", "content": "只输出 JSON。"},
-            {"role": "user", "content": '返回 {"ok":true}'},
-        ],
-        "response_format": {"type": "json_object"},
-        "max_tokens": 20,
-        "temperature": 0,
-        "stream": False,
-    }
-    if spec.get("provider") == "deepseek":
-        payload["thinking"] = {"type": "disabled"}
-    url = spec["base_url"].rstrip("/") + "/chat/completions"
+        return False, "未配置 API Key（请在「AI 设置」页填写全局密钥，或为该模型单独配置）"
+    payload = _build_chat_body(
+        spec["model"],
+        [{"role": "system", "content": "只输出 JSON。"},
+         {"role": "user", "content": '返回 {"ok":true}'}],
+        max_tokens=20, temperature=0, provider=spec.get("provider"))
+    url = _endpoint(spec["base_url"])
     try:
         data = _post_json(url, payload, _headers(spec["api_key"]),
                           float(cfg.get("timeout", 60)))
@@ -126,18 +138,13 @@ def chat_json(task: str, payload: dict, *, max_tokens: int = 600,
                       "model": model, "estimate_yuan": estimate})
         return None
 
-    body = {
-        "model": model,
-        "messages": [{"role": "system", "content": system},
-                     {"role": "user", "content": user}],
-        "response_format": {"type": "json_object"},
-        "max_tokens": int(max_tokens),
-        "temperature": temp,
-        "stream": False,
-    }
-    if spec.get("provider") == "deepseek":
-        body["thinking"] = {"type": "disabled"}
-    url = spec["base_url"].rstrip("/") + "/chat/completions"
+    body = _build_chat_body(
+        model,
+        [{"role": "system", "content": system},
+         {"role": "user", "content": user}],
+        max_tokens=max_tokens, temperature=temp,
+        provider=spec.get("provider"))
+    url = _endpoint(spec["base_url"])
     started = time.monotonic()
     last_error = None
     attempts = int(cfg.get("max_retries", 2)) + 1
@@ -147,17 +154,15 @@ def chat_json(task: str, payload: dict, *, max_tokens: int = 600,
             data = _post_json(url, body, _headers(spec["api_key"]),
                               float(cfg.get("timeout", 60)))
             break
-        except AIError as exc:
-            last_error = exc
-            text = str(exc)
-            retryable = text.startswith("HTTP 429") or text.startswith("HTTP 5")
-            if attempt + 1 < attempts and retryable:
-                time.sleep(min(4, 1.5 ** attempt))
-                continue
-            break
         except Exception as exc:  # noqa: BLE001 — 网络错误统一按失败处理
-            last_error = AIError(f"{type(exc).__name__}: {exc}")
-            if attempt + 1 < attempts:
+            if isinstance(exc, AIError):
+                last_error = exc
+                text = str(exc)
+                retryable = text.startswith("HTTP 429") or text.startswith("HTTP 5")
+            else:
+                last_error = AIError(f"{type(exc).__name__}: {exc}")
+                retryable = True
+            if attempt + 1 < attempts and retryable:
                 time.sleep(min(4, 1.5 ** attempt))
                 continue
             break

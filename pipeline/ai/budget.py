@@ -157,31 +157,6 @@ class BudgetLedger:
             atomic_write(self.path, data)
             return data
 
-    def record(self, task: str, usage: dict, cost: float) -> dict:
-        with _lock:
-            data = self.load()
-            usage = usage if isinstance(usage, dict) else {}
-            input_tokens = int(usage.get("prompt_tokens") or 0)
-            output_tokens = int(usage.get("completion_tokens") or 0)
-            hit_tokens = int(usage.get("prompt_cache_hit_tokens") or 0)
-            data["calls"] = int(data.get("calls", 0)) + 1
-            data["input_tokens"] = int(data.get("input_tokens", 0)) + input_tokens
-            data["output_tokens"] = int(data.get("output_tokens", 0)) + output_tokens
-            data["cache_hit_tokens"] = int(
-                data.get("cache_hit_tokens", 0)) + hit_tokens
-            data["cost_yuan"] = round(
-                float(data.get("cost_yuan", 0)) + float(cost), 6)
-            by_task = data.setdefault("by_task", {})
-            row = by_task.setdefault(task, {"calls": 0, "cost_yuan": 0.0,
-                                            "input_tokens": 0, "output_tokens": 0})
-            row["calls"] = int(row.get("calls", 0)) + 1
-            row["cost_yuan"] = round(float(row.get("cost_yuan", 0)) + cost, 6)
-            row["input_tokens"] = int(row.get("input_tokens", 0)) + input_tokens
-            row["output_tokens"] = int(row.get("output_tokens", 0)) + output_tokens
-            atomic_write(self.path, data)
-            return data
-
-
 def usage_status(limit_yuan: float | None = None) -> dict:
     data = BudgetLedger().load()
     if limit_yuan is not None:

@@ -101,8 +101,10 @@ class BudgetTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             ledger = BudgetLedger(Path(tmp) / "usage.json")
             self.assertTrue(ledger.can_spend(0.5, 3.0))
-            ledger.record("summary", {"prompt_tokens": 1000,
-                                      "completion_tokens": 100}, 0.001)
+            self.assertTrue(ledger.reserve(0.001, 3.0))
+            ledger.settle("summary", 0.001,
+                          {"prompt_tokens": 1000, "completion_tokens": 100},
+                          0.001)
             self.assertEqual(ledger.load()["calls"], 1)
             self.assertFalse(ledger.can_spend(99, 3.0))
 

@@ -1,10 +1,8 @@
 """六项 AI 任务的提示词与版本号。
 
-提示词版本参与缓存键；改动提示词必须提升版本，避免复用旧结果。
+提示词版本参与缓存键；后台覆盖值存 ``data/state/ai_prompts.json``，
+每次保存/回滚只提升对应任务的版本号，下一次 AI 调用即生效。
 所有任务都要求 JSON 对象，正文只作为 user 消息中的数据块。
-
-2026-12-17 起支持后台在线编辑：覆盖值存 ``data/state/ai_prompts.json``，
-每次保存/回滚只提升该任务的版本号，缓存键随之变化，下一次 AI 调用即生效。
 """
 
 from __future__ import annotations
@@ -13,6 +11,7 @@ import json
 from datetime import datetime
 
 from pipeline.utils import PROJECT_ROOT, atomic_write
+from .config import TASK_NAMES
 
 # 基础版本号：未被后台覆盖的任务沿用它；被覆盖的任务在缓存键里拼上
 # ``+<task>.<n>``，这样单任务改提示词不会影响其他任务的缓存。
@@ -21,7 +20,6 @@ PROMPT_STORE_PATH = PROJECT_ROOT / "data" / "state" / "ai_prompts.json"
 PROMPT_SCHEMA = 1
 PROMPT_MIN_CHARS = 20
 PROMPT_MAX_CHARS = 20000
-TASK_NAMES = ("summary", "digest", "review", "category", "quality", "dedup")
 
 _COMMON = (
     "你是 SecurityInfo 网络安全日报的中文编辑助手。"

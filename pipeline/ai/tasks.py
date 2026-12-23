@@ -22,8 +22,8 @@ from ..utils.fingerprint import fingerprint_text, hamming64, simhash64
 from . import audit
 from .budget import BudgetLedger
 from .client import AIError, chat_json
-from .config import (TASK_LABELS, effective_mode, load_ai_config,
-                     resolve_model_runtime)
+from .config import (SIDECAR_TASK_NAMES, TASK_LABELS, effective_mode,
+                     load_ai_config, resolve_model_runtime)
 from .prompts import get_prompt_version
 from .schemas import (validate_categories, validate_dedup, validate_digest,
                       validate_quality, validate_review, validate_summary)
@@ -259,7 +259,7 @@ def build_digest(items: list[dict], edition: str,
         return _done(None)
 
 
-# ────────────────────────────── 灰区二审 ──────────────────────────────
+# ────────────────────────────── 待复核建议 ──────────────────────────────
 
 def _review_one(item: dict, cfg: dict) -> dict:
     source = _body_text(item) or item.get("summary") or ""
@@ -596,8 +596,7 @@ def run_sidecar(items: list[dict], cfg: dict | None = None) -> dict:
     cfg = cfg or load_ai_config()
     if not cfg.get("enabled"):
         return {"enabled": False, "skipped": "ai_disabled"}
-    modes = {name: effective_mode(cfg, name)
-             for name in ("review", "category", "quality", "dedup")}
+    modes = {name: effective_mode(cfg, name) for name in SIDECAR_TASK_NAMES}
     if all(mode == "off" for mode in modes.values()):
         return {"enabled": True, "skipped": "all_tasks_off"}
     if not any(resolve_model_runtime(cfg, task=name).get("api_key")
@@ -607,8 +606,10 @@ def run_sidecar(items: list[dict], cfg: dict | None = None) -> dict:
 
     stats = {"enabled": True, "modes": modes, "started_at":
              datetime.now().isoformat(timespec="seconds"), "tasks": {}}
-    for name, fn in (("review", run_reviews), ("category", run_categories),
-                     ("quality", run_quality), ("dedup", run_dedup)):
+    runners = {"review": run_reviews, "category": run_categories,
+               "quality": run_quality, "dedup": run_dedup}
+    for name in SIDECAR_TASK_NAMES:
+        fn = runners[name]
         try:
             stats["tasks"][name] = fn(items, cfg)
         except Exception as exc:  # noqa: BLE001 — 单项失败不影响其他项

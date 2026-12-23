@@ -17,17 +17,26 @@ TASK_NAMES = ("summary", "digest", "review", "category", "quality", "dedup")
 TASK_LABELS = {
     "summary": "摘要重写",
     "digest": "日报综述",
-    "review": "灰区二审",
+    "review": "待复核建议",
     "category": "分类复核",
     "quality": "正文质检",
     "dedup": "同事件去重",
 }
+SIDECAR_TASK_NAMES = ("review", "category", "quality", "dedup")
 
 DEFAULT_TASKS = {name: "on" for name in TASK_NAMES}
 
 # deepseek = 原生协议（请求体带 thinking 字段）；openai = 通用 OpenAI 兼容协议。
 SUPPORTED_PROVIDERS = ("deepseek", "openai")
 MODEL_KEY_SECRET_FIELD = "ai_model_keys"
+MAX_MODELS = 30
+MAX_MODEL_NAME_LEN = 100
+MAX_MODEL_LABEL_LEN = 60
+MAX_BASE_URL_LEN = 500
+
+# 密钥字段的兼容读取规则（与后台写入 schema 共用同一份）。
+AI_KEY_SECRET_KEYS = ("deepseek_api_key", "DEEPSEEK_API_KEY")
+AI_KEY_NESTED_PATHS = (("deepseek", "api_key"), ("deepseek", "key"))
 
 DEFAULT_AI_CONFIG = {
     "enabled": False,
@@ -77,27 +86,38 @@ def _read_secrets_dict() -> dict:
         return {}
 
 
-def _read_secret() -> str:
-    """后台保存在 secrets.json 的密钥优先，环境变量仅作回退。
+def normalize_model_name(value) -> str:
+    """校验并返回规范化模型名；非法时抛 ValueError。"""
+    if not isinstance(value, str):
+        raise ValueError("模型名必须是字符串")
+    name = value.strip()
+    if not name:
+        raise ValueError("模型名不能为空")
+    if len(name) > MAX_MODEL_NAME_LEN or any(ch.isspace() for ch in name):
+        raise ValueError(f"模型名必须不超过 {MAX_MODEL_NAME_LEN} 字符且不含空白字符")
+    return name
 
-    这样后台「接口与密钥」页填写后能立即覆盖旧的 .env 值，不必重启服务；
-    同时保留无后台环境（纯 .env 部署）的兼容性。
-    """
-    data = _read_secrets_dict()
-    direct = data.get("deepseek_api_key") or data.get("DEEPSEEK_API_KEY")
-    if isinstance(direct, str) and direct.strip():
-        return direct.strip()
-    nested = data.get("deepseek")
-    if isinstance(nested, dict):
-        value = nested.get("api_key") or nested.get("key")
+
+def read_ai_key(data: dict) -> str:
+    """从 secrets 字典读取全局 AI Key（兼容历史键名与嵌套写法）。"""
+    if not isinstance(data, dict):
+        return ""
+    for key in AI_KEY_SECRET_KEYS:
+        value = data.get(key)
         if isinstance(value, str) and value.strip():
             return value.strip()
-    return os.environ.get("DEEPSEEK_API_KEY", "").strip()
+    for parts in AI_KEY_NESTED_PATHS:
+        node = data
+        for part in parts:
+            node = node.get(part) if isinstance(node, dict) else None
+        if isinstance(node, str) and node.strip():
+            return node.strip()
+    return ""
 
 
-def _read_model_keys() -> dict:
-    """读取 secrets.json 里按模型名保存的专属 API Key（明文只在运行期内存里）。"""
-    raw = _read_secrets_dict().get(MODEL_KEY_SECRET_FIELD)
+def read_model_keys(data: dict) -> dict:
+    """从 secrets 字典读取按模型名保存的专属 Key。"""
+    raw = data.get(MODEL_KEY_SECRET_FIELD) if isinstance(data, dict) else None
     out = {}
     if isinstance(raw, dict):
         for name, value in raw.items():
@@ -105,6 +125,16 @@ def _read_model_keys() -> dict:
                     and isinstance(value, str) and value.strip()):
                 out[name.strip()] = value.strip()
     return out
+
+
+def _read_secret() -> str:
+    """后台保存在 secrets.json 的密钥优先，环境变量仅作回退。"""
+    return read_ai_key(_read_secrets_dict()) or os.environ.get("DEEPSEEK_API_KEY", "").strip()
+
+
+def _read_model_keys() -> dict:
+    """读取 secrets.json 里按模型名保存的专属 API Key（明文只在运行期内存里）。"""
+    return read_model_keys(_read_secrets_dict())
 
 
 def _normalize_models(raw_models, default_model: str, global_key: str,
@@ -120,7 +150,9 @@ def _normalize_models(raw_models, default_model: str, global_key: str,
 
     def _append(name: str, label: str = "", provider: str = "",
                 base_url: str = "") -> None:
-        if not name or len(name) > 100 or any(ch.isspace() for ch in name):
+        try:
+            name = normalize_model_name(name)
+        except ValueError:
             return
         if name in seen:
             return
@@ -314,6 +346,7 @@ def public_config(cfg: dict | None = None) -> dict:
         "max_input_chars": cfg.get("max_input_chars", 8000),
         "cache_ttl_days": cfg.get("cache_ttl_days", 30),
         "tasks": dict(cfg.get("tasks") or {}),
+        "task_labels": dict(TASK_LABELS),
         "models": public_models,
         "task_models": dict(cfg.get("task_models") or {}),
         "thresholds": dict(cfg.get("thresholds") or {}),

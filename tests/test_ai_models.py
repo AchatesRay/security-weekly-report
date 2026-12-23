@@ -81,6 +81,7 @@ class ModelRegistryConfigTest(unittest.TestCase):
             by_name = {m["name"]: m for m in pub["models"]}
             self.assertTrue(by_name["qwen-plus"]["has_own_key"])
             self.assertFalse(by_name["deepseek-flash"]["has_own_key"])
+            self.assertEqual(pub["task_labels"]["review"], "待复核建议")
 
     def test_model_own_key_counts_as_key_present(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -316,12 +317,15 @@ class ModelKeyStorageTest(unittest.TestCase):
 class ModelUIStaticTest(unittest.TestCase):
     def test_config_html_has_model_management_controls(self):
         html = (ROOT / "server/config.html").read_text(encoding="utf-8")
-        for token in ("aiModelBody", "saveAIModels", "addAIModelRow",
-                      "ai-model-name", "ai-model-provider", "ai-model-base",
-                      "ai-model-key", "testAIModel", "markAIModelKeyClear",
-                      "aiTaskModel_", "ai_model_keys", "clear_ai_model_keys",
-                      "/api/config/ai_test"):
+        for token in ("aiModelBody", "saveAISettings", "addAIModelRow",
+                      "ai-model-name", "ai-model-advanced-toggle",
+                      "ai-model-provider", "ai-model-base", "ai-model-key",
+                      "testAIModel", "markAIModelKeyClear", "aiTaskModel_",
+                      "ai_model_keys", "clear_ai_model_keys",
+                      "/api/config/ai_test", "aiTestAfterSave",
+                      "cred_deepseek_api_key"):
             self.assertIn(token, html)
+        self.assertNotIn("saveAIModels", html)
 
 
 if __name__ == "__main__":
