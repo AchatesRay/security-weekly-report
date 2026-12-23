@@ -1,6 +1,7 @@
 # AI 增强段运维手册
 
-> 2026-12-16 起支持可选的 AI 增强段；2026-12-17 取消影子模式，开启后按分级规则直接生效。
+> 2026-12-16 起支持可选的 AI 增强段；2026-12-17 取消影子模式，开启后按分级规则直接生效；
+> 2026-12-22 今日要点升级为 3 篇精选 + 10 条事件，并支持 `ai.task_models` 分任务模型路由。
 > 本文只讲“怎么开、怎么盯、怎么回退”，设计与取舍见 `AGENTS.md` §5 和 `README.md`「AI 增强段」。
 
 ## 1 它在管道里的位置
@@ -48,7 +49,7 @@ AI 只读写自己的字段；评分、收录阈值、分类正本、抓取/解�
    ```
 
 3. 跑一次 `python app.py --run --skip-fetch`，确认日志出现 `[AI] 增强段完成` 与 `[AI-LEDGER]`。
-4. 在「AI 辅助」页看运行报告：六项任务的候选/调用/采纳/失败与花费；在「待复核」页看 AI 意见。
+4. 在「AI 辅助」页看运行报告：六项任务的候选/调用/采纳/失败、实际模型与花费；待复核条目的 AI 审核建议在报告页直接查看并可「采纳/忽略」，聚合趋势看后台「标注洞察」页。
 5. 某项不达标就单项切回 `off`；不要用全局开关掩盖单项问题。
 
 ## 3 六项任务与生效规则
@@ -56,13 +57,15 @@ AI 只读写自己的字段；评分、收录阈值、分类正本、抓取/解�
 | 任务 | 默认 | 生效行为 |
 |---|---|---|
 | `summary` 摘要重写 | on | 只改当天新增 + 待复核的 `ai_summary`，保留 `ai_summary_extractive`；**不设字数上限**，超长不再回退 |
-| `digest` 日报综述 | on | 写 `digest_<edition>.json`，报告显示「AI 今日要点」 |
+| `digest` 日报综述 | on | 写 `digest_<edition>.json`，报告显示「AI 今日要点」v2：3 篇精选解读（不同信源/主题，可「换一篇」）+ 10 条事件（带 1–4 条引用），兼容旧 `bullets` 返回 `version:1` |
 | `review` 灰区二审 | on | 写 `ai_review`；**仍不改收录结论** |
 | `category` 分类复核 | on | 写 `ai_category`；置信度 ≥ `category_min_confidence`（默认 0.75）才改 `category`，原值存 `category_before_ai`；不会把条目移入报告隐藏分类（如 ⑦） |
 | `quality` 正文质检 | on | 写 `content_quality`；**不自动删正文** |
 | `dedup` 同事件去重 | on | 置信度 ≥ `dedup_auto_merge`（默认 0.9）才合并，保留 `merged_items`/`merged_into` |
 
 任务只有 `off` / `on` 两态；`ai.enabled=false` 时六项都不调用。旧配置里的 `shadow` 会被自动当作 `on`，历史 `ai_summary_shadow` 字段不再新写，但旧数据仍可读。
+
+**分任务模型路由**：`ai.task_models` 可按任务覆盖模型名（键为六任务之一，值为模型名；空值/缺省回退全局 `ai.model`）。模型名进入请求体与缓存键，切模型自动不复用旧结果；运行账本逐任务记录实际 `model`。provider / base_url / 密钥仍共用全局配置。
 
 **摘要与质检口径（2026-12-18）**
 
@@ -103,12 +106,13 @@ AI 只读写自己的字段；评分、收录阈值、分类正本、抓取/解�
 
 ## 5 费用与缓存
 
-- 定价口径：DeepSeek 2026-12-14 版，空闲时段、缓存未命中、乘 1.15 余量。
+- 定价口径：DeepSeek 2026-12-14 版，空闲时段、缓存未命中、乘 1.15 余量。**所有模型共用这套保守估算**（`budget.cost_yuan()` 不按模型区分）；若给某任务配了更贵模型，请自行调低 `daily_budget_yuan`。
 - 六项全开预计 **¥0.65/天**；`daily_budget_yuan` 是硬上限（默认 ¥3）。
 - 调用前 `reserve()` 预占预估费用，调用后 `settle()` 按实际 token 结算；并发调用不会一起越过上限。
 - 达到 80% 后台标黄；100% 自动停剩余 AI 任务，管道继续。
 - 缓存键 = 任务 + 提示词版本 + 模型 + 输入哈希；默认 30 天。`--skip-fetch` 重跑通常 0 成本。
-- 后台「AI 辅助 → ✍️ 任务提示词」可分别编辑六段系统提示词；保存或回滚只提升该任务版本（`2026-12-18.1+summary.3` 这种格式），缓存键自动变化，无需手动清缓存。覆盖值存 `data/state/ai_prompts.json`，代码默认值仍在 `pipeline/ai/prompts.py`。
+- 后台「AI 辅助 → ✍️ 任务提示词」可分别编辑六段系统提示词；保存或回滚只提升该任务版本（`2026-12-22.1+summary.3` 这种格式），缓存键自动变化，无需手动清缓存。覆盖值存 `data/state/ai_prompts.json`，代码默认值仍在 `pipeline/ai/prompts.py`。
+- digest 提示词升至 v2 后，后台里不含 `picks`/`events` 字样的旧自定义 digest 提示词会被视为过期并自动回退代码默认版，避免切 v2 后整块综述失败。
 - 用量落 `data/state/ai_usage.json`，审计落 `data/state/ai_audit.jsonl`。
 
 ## 6 每天看什么
@@ -122,12 +126,14 @@ AI 只读写自己的字段；评分、收录阈值、分类正本、抓取/解�
 
 「AI 辅助」页的「📊 运行报告」是以上四项的汇总视图：
 
-- 本次运行：六项任务各自的候选 → 调用 → 采纳（含分类改动数）→ 回退，附带花费、提示词版本与状态；
+- 本次运行：六项任务各自的候选 → 调用 → 采纳（含分类改动数）→ 回退，附带实际模型、花费、提示词版本与状态；
 - 近 7 次：完成时间、结果、采纳数、失败数、花费；
 - 异常与提示：预算耗尽、AI 总开关关闭、缺密钥、任务写回失败等；
 - 数据源：`data/state/ai_run_latest.json`（最近一次）与 `data/state/ai_runs.jsonl`（最近 90 次）；
 - 进行中的轮次读 `ai_run_current.json`，管道结束后自动删除。
-- 账本只存计数、费用、错误摘要与提示词版本，不含正文与密钥。
+- 账本只存计数、费用、模型名、错误摘要与提示词版本，不含正文与密钥。
+
+标注与 AI 反馈的分布/趋势/花费汇总看后台「📊 标注洞察」页（`GET /api/config/insights`，只读、不创建文件、不改配置）。
 
 报告页的待复核条目顶部会显示精简建议（公开，带免责标识）：
 
@@ -153,7 +159,7 @@ AI 关闭后，报告内容必须与改造前一致：同一份 `classified_item
 ## 8 回归命令
 
 ```powershell
-python -m unittest tests.test_ai_infra tests.test_ai_backend tests.test_credentials tests.test_ai_prompts tests.test_ai_compare -v
+python -m unittest tests.test_ai_infra tests.test_ai_backend tests.test_credentials tests.test_ai_prompts tests.test_ai_compare tests.test_insights -v
 python -m unittest tests.test_report_diff tests.test_display_quotas -v
 python -m py_compile (git ls-files '*.py')
 ```
@@ -166,3 +172,4 @@ python -m py_compile (git ls-files '*.py')
 - 提示注入已做数据隔离、JSON 输出、无工具权限，但不能保证模型完全不受影响；最坏结果是产生不合格摘要，被结构校验丢弃。
 - 摘要只重写当天新增 + 待复核，窗口内旧摘要不重写，新旧风格可能不完全一致。
 - 分类在置信度 ≥0.75 时才自动改并保留原值；二审只给建议；质检只记录；去重是唯一会删条目的动作，且需 ≥0.9。
+- 今日要点 v2 精选要求不同信源/主题，候选不足时服务端按可用数量降级；旧缓存里的 `version:1` 要点仍可渲染。分任务模型路由不改变预算单价口径，更贵模型的费用可能被低估。

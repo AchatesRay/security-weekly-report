@@ -39,6 +39,8 @@ DEFAULT_AI_CONFIG = {
     "max_input_chars": 8000,
     "cache_ttl_days": 30,
     "tasks": DEFAULT_TASKS,
+    # 分任务模型路由：留空/未列出的任务沿用全局 model。
+    "task_models": {},
     "thresholds": {
         "review_min": 50,
         "review_max": 85,
@@ -143,12 +145,28 @@ def load_ai_config(settings_path: Path | str | None = None) -> dict:
 
     thresholds = cfg.get("thresholds") if isinstance(cfg.get("thresholds"), dict) else {}
     cfg["thresholds"] = _deep_merge(DEFAULT_AI_CONFIG["thresholds"], thresholds)
+
+    raw_task_models = cfg.get("task_models")
+    task_models = {}
+    if isinstance(raw_task_models, dict):
+        for name in TASK_NAMES:
+            value = raw_task_models.get(name)
+            if isinstance(value, str) and value.strip():
+                task_models[name] = value.strip()
+    cfg["task_models"] = task_models
     return cfg
 
 
 def effective_mode(cfg: dict, task: str) -> str:
     """任务只有两种状态：生效或关闭；影子模式已取消。"""
     return "on" if (cfg.get("tasks") or {}).get(task, "off") == "on" else "off"
+
+
+def resolve_model(cfg: dict, task: str) -> str:
+    """按任务取模型名：任务级覆盖优先，留空回退全局 ai.model。"""
+    models = cfg.get("task_models") if isinstance(cfg.get("task_models"), dict) else {}
+    override = str(models.get(task) or "").strip()
+    return override or str(cfg.get("model") or "deepseek-flash").strip()
 
 
 def public_config(cfg: dict | None = None) -> dict:
@@ -168,6 +186,7 @@ def public_config(cfg: dict | None = None) -> dict:
         "max_input_chars": cfg.get("max_input_chars", 8000),
         "cache_ttl_days": cfg.get("cache_ttl_days", 30),
         "tasks": dict(cfg.get("tasks") or {}),
+        "task_models": dict(cfg.get("task_models") or {}),
         "thresholds": dict(cfg.get("thresholds") or {}),
         "key_present": bool(cfg.get("api_key")),
     }

@@ -697,6 +697,25 @@ sources:
   enabled: true
   schedule: weekly
 
+- name: NebuSec
+  group: AI厂商
+  # 2026-12-22 新增：第一档实战/研究博客，周更观察两周（首测可达，复测偶发超时）
+  url: https://nebusec.ai/rss.xml
+  type: rss
+  language: en
+  enabled: true
+  schedule: weekly
+  timeout: 60
+
+- name: Orange Tsai
+  group: 开发者社区
+  # 2026-12-22 新增：必须用 atom.xml（feedburner 地址不可达）
+  url: https://blog.orange.tw/atom.xml
+  type: rss
+  language: en
+  enabled: true
+  schedule: weekly
+
 - name: Joseph Thacker
   group: 开发者社区
   url: https://josephthacker.com/feed.xml
@@ -1113,3 +1132,32 @@ sources:
   schedule: weekly
   timeout: 60
   note: 2026-08 后停更；与腾讯朱雀实验室部分重叠
+
+# ── 2026-12-22 新增：第一档中文实战博客（周更观察）──
+
+- name: 浦明的博客
+  group: 国内信源
+  # 2026-12-22 新增：按 sip 独立博客目录梳理，先周更观察两周
+  url: https://puming.zone/index.xml
+  type: rss
+  language: zh
+  enabled: true
+  schedule: weekly
+
+- name: LoRexxar's Blog
+  group: 国内信源
+  # 2026-12-22 新增：安全研究/漏洞分析；周更观察
+  url: https://lorexxar.cn/atom.xml
+  type: rss
+  language: zh
+  enabled: true
+  schedule: weekly
+
+- name: 离别歌
+  group: 国内信源
+  # 2026-12-22 新增：phith0n 个人博客；周更观察
+  url: https://www.leavesongs.com/feed/
+  type: rss
+  language: zh
+  enabled: true
+  schedule: weekly

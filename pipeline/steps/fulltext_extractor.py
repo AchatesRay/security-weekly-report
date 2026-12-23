@@ -75,6 +75,16 @@ def _fallback_enabled() -> bool:
         return True
 
 
+def _wayback_enabled() -> bool:
+    """Wayback 回退默认关闭，需在 settings.fulltext.wayback_fallback 显式开启。"""
+    try:
+        with open(SETTINGS_PATH, encoding="utf-8") as f:
+            return bool((json.load(f).get("fulltext", {}) or {}).get(
+                "wayback_fallback", False))
+    except Exception:
+        return False
+
+
 _BLOCK_TAGS = frozenset({
     'p', 'div', 'section', 'article', 'main', 'header', 'footer', 'aside', 'nav',
     'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'li', 'ul', 'ol', 'dl', 'dt', 'dd',
@@ -135,7 +145,8 @@ _BOILERPLATE_SELECTORS = [
     '[class*="vote"]', '[class*="reaction"]', '[class*="site-header"]',
     '[class*="main-nav"]', '[class*="primary-menu"]', '[class*="menu-item"]',
     '[class*="site-nav"]', '[class*="bbs_thread"]', 'script', 'style',
-    'noscript', 'template',
+    'noscript', 'template', '#wm-ipp-base', '#wm-ipp', '#donato',
+    '[class*="wb-autocomplete"]',
 ]
 _ATTR_RE = {
     'class': re.compile(r'\.([\w-]+)'),
@@ -818,20 +829,68 @@ def extract_text_cascade(html_text: str,
     return text, strategy
 
 
-def fetch_article_content(url: str, title: str = "", selector: str = ""
-                          ) -> tuple[str | None, str, str, str, str]:
-    timeout = _request_timeout()
-    try:
-        resp = safe_get(url, headers={"User-Agent": USER_AGENT}, timeout=timeout,
-                        max_bytes=MAX_RESPONSE_BYTES, total_timeout=timeout)
-    except UnsafeURLError as e:
-        return None, "", f"blocked:{e}", "custom", "custom"
-    except Exception as e:
-        return None, "", f"error:{type(e).__name__}", "custom", "custom"
-    if "html" not in resp.header("content-type", "").lower():
-        return None, "", "skipped_content_type", "custom", "custom"
+_SUMMARY_TRUNCATED_TAIL_RE = re.compile(
+    r"(?:\.{3,}|…+|\[…\]|\[\.\.\.\])"
+    r"|(?:阅读原文|阅读全文|查看全文|查看原文|点击查看|点击阅读|继续阅读|展开全文|"
+    r"read\s+more|continue\s+reading|read\s+the\s+full\s+(?:article|story|post)|"
+    r"view\s+(?:the\s+)?full\s+(?:article|story)|full\s+story)"
+    r"\s*[»›>→.…]*\s*$",
+    re.I,
+)
+
+
+def _summary_looks_truncated(summary: str) -> bool:
+    """RSS 摘要以省略号/“阅读原文”等截断尾收尾时，即使已较长也应尝试抓全文。"""
+    text = (summary or "").strip()
+    if len(text) < 20:
+        return False
+    tail = text[-80:]
+    return bool(_SUMMARY_TRUNCATED_TAIL_RE.search(tail))
+
+
+_CHALLENGE_HTML_MARKERS = (
+    "cf-browser-verification", "challenge-platform", "cf_chl_opt",
+    "just a moment...</title>", "<title>attention required",
+    "checking your browser before accessing", "ddos-guard",
+)
+_CHALLENGE_TEXT_RE = re.compile(
+    r"enable\s+javascript|javascript\s+is\s+(?:required|disabled)|"
+    r"just\s+a\s+moment|checking\s+your\s+browser|verify\s+(?:that\s+)?you\s+are\s+human|"
+    r"attention\s+required|人机验证|安全验证|请开启\s*javascript|访问过于频繁|验证码",
+    re.I,
+)
+
+
+def _looks_like_challenge_page(html_text: str, text: str) -> bool:
+    """识别 Cloudflare 等 JS 壳页/人机校验页；长文一律不判，避免误杀安全文章。"""
+    if len((text or "").strip()) >= 800:
+        return False
+    head = (html_text or "")[:30000].lower()
+    if any(marker in head for marker in _CHALLENGE_HTML_MARKERS):
+        return True
+    return bool(_CHALLENGE_TEXT_RE.search(text or ""))
+
+
+_REPLACE_MIN_GROWTH = 1.15
+
+
+def _should_replace_summary(old_summary: str, new_body: str) -> bool:
+    """替换守卫：新正文至少 200 字，且比原摘要明显更长（>1.15 倍）才覆盖。"""
+    new = (new_body or "").strip()
+    old = (old_summary or "").strip()
+    if len(new) < 200:
+        return False
+    if not old:
+        return True
+    return len(new) > len(old) * _REPLACE_MIN_GROWTH
+
+
+def _extract_response(resp, url: str, title: str, selector: str
+                      ) -> tuple[str | None, str, str, str, str]:
     text, strategy, content_html, html_source = extract_text_and_html_cascade(
         resp.text, resp.url or url, title, selector)
+    if _looks_like_challenge_page(resp.text, text):
+        return None, "", "challenge_page", strategy, html_source
     if len(text) < 200:
         if fragment_text_length(content_html) >= 200:
             try:
@@ -842,6 +901,65 @@ def fetch_article_content(url: str, title: str = "", selector: str = ""
             return None, "", "too_short", strategy, html_source
     return (text[:MAX_BODY_LENGTH], content_html,
             "truncated" if resp.truncated else "ok", strategy, html_source)
+
+
+def _fetch_via_wayback(url: str, title: str, selector: str,
+                       timeout: float) -> tuple[str | None, str, str, str, str]:
+    """可选 Wayback 回退：先用可用性 API 找快照，再用 safe_get 抓取（同样受 SSRF 防护）。"""
+    headers = {"User-Agent": USER_AGENT}
+    api = "https://archive.org/wayback/available?url=" + urllib.parse.quote(url, safe="")
+    try:
+        avail = safe_get(api, headers=headers, timeout=timeout,
+                         max_bytes=256 * 1024, total_timeout=timeout)
+        data = json.loads(avail.text or "{}")
+        closest = ((data.get("archived_snapshots") or {}).get("closest") or {})
+        snapshot = closest.get("url") or ""
+        if not closest.get("available") or not snapshot.startswith(("http://", "https://")):
+            return None, "", "wayback_unavailable", "custom", "custom"
+        snapshot = snapshot.replace("http://web.archive.org/", "https://web.archive.org/", 1)
+        resp = safe_get(snapshot, headers=headers, timeout=timeout,
+                        max_bytes=MAX_RESPONSE_BYTES, total_timeout=timeout)
+    except UnsafeURLError as e:
+        return None, "", f"wayback_blocked:{e}", "custom", "custom"
+    except Exception as e:
+        return None, "", f"wayback_error:{type(e).__name__}", "custom", "custom"
+    if "html" not in resp.header("content-type", "").lower():
+        return None, "", "wayback_skipped_content_type", "custom", "custom"
+    body, content_html, status, strategy, html_source = _extract_response(
+        resp, snapshot, title, selector)
+    if not body:
+        return None, "", f"wayback_{status}", strategy, html_source
+    return (body, content_html,
+            "wayback_truncated" if resp.truncated else "wayback_ok",
+            strategy, html_source)
+
+
+def fetch_article_content(url: str, title: str = "", selector: str = ""
+                          ) -> tuple[str | None, str, str, str, str]:
+    timeout = _request_timeout()
+    direct_status = ""
+    try:
+        resp = safe_get(url, headers={"User-Agent": USER_AGENT}, timeout=timeout,
+                        max_bytes=MAX_RESPONSE_BYTES, total_timeout=timeout)
+    except UnsafeURLError as e:
+        return None, "", f"blocked:{e}", "custom", "custom"
+    except Exception as e:
+        direct_status = f"error:{type(e).__name__}"
+        resp = None
+    if resp is not None:
+        if "html" not in resp.header("content-type", "").lower():
+            direct_status = "skipped_content_type"
+        else:
+            out = _extract_response(resp, url, title, selector)
+            if out[0]:
+                return out
+            direct_status = out[2] or "too_short"
+    if _wayback_enabled() and direct_status.split(":", 1)[0] in (
+            "error", "skipped_content_type", "challenge_page", "too_short"):
+        fb = _fetch_via_wayback(url, title, selector, timeout)
+        if fb[0]:
+            return fb
+    return None, "", direct_status, "custom", "custom"
 
 
 def _fetch_one(item: dict):
@@ -860,7 +978,10 @@ def run():
     for item in items:
         summary = item.get("summary", "") or ""
         url = item.get("url", "") or ""
-        if len(summary) >= SUMMARY_MIN_LENGTH or not url.startswith("http"):
+        if not url.startswith("http"):
+            continue
+        if (len(summary) >= SUMMARY_MIN_LENGTH
+                and not _summary_looks_truncated(summary)):
             continue
         if item.get("full_body"):
             continue
@@ -880,6 +1001,12 @@ def run():
             futures = [pool.submit(_fetch_one, item) for item in targets]
             for done, fut in enumerate(as_completed(futures), 1):
                 item, body, content_html, status, strategy, html_source = fut.result()
+                if body and not _should_replace_summary(
+                        item.get("summary", "") or "", body):
+                    item["fulltext_status"] = status
+                    item["fulltext_replace_rejected"] = True
+                    body, content_html = "", ""
+                    status = "replace_rejected"
                 key = status.split(":", 1)[0]
                 status_counter[key] = status_counter.get(key, 0) + 1
                 strategy_counter[strategy] = strategy_counter.get(strategy, 0) + 1
@@ -895,12 +1022,17 @@ def run():
                     item["summary"] = body
                     item["fulltext_fetched"] = True
                     item["extract_strategy"] = strategy
+                    item["fulltext_status"] = status
+                    if key.startswith("wayback"):
+                        item["fulltext_via"] = "wayback"
                     if content_html:
                         item["content_html"] = content_html
                         item["content_html_source"] = html_source
                     fetched_count += 1
                 else:
                     item["fulltext_fetched"] = False
+                    if status != "replace_rejected":
+                        item["fulltext_status"] = status
                 if done % 20 == 0:
                     print(f"  [FULLTEXT] 进度: {done}/{len(targets)}")
 

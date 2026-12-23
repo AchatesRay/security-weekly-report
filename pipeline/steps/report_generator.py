@@ -701,7 +701,8 @@ def generate_report():
         from ..ai.tasks import build_digest
         digest = build_digest(accepted_items, edition, stats_out=digest_stats)
         if digest:
-            print(f"[AI-DIGEST] 今日要点 {len(digest.get('bullets', []))} 条")
+            print(f"[AI-DIGEST] 今日要点：精选 {len(digest.get('picks') or [])} 篇，"
+                  f"事件 {len(digest.get('events') or [])} 条")
     except Exception as e:  # noqa: BLE001
         print(f"[AI-DIGEST] 已隐藏今日要点：{type(e).__name__}: {e}")
         digest_stats = {"task": "digest", "failed": 1,
@@ -722,7 +723,7 @@ def generate_report():
             with open(translation_status_path, encoding="utf-8") as f:
                 ts = json.load(f)
             if ts.get("status") in ("unavailable", "partial", "quota_exhausted",
-                                    "auth_failed", "sdk_missing"):
+                                    "auth_failed"):
                 translation_warning = ts.get("message", "部分内容未能翻译")
         except Exception:
             pass

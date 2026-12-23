@@ -116,7 +116,7 @@ class CredentialUIAndValidationTest(unittest.TestCase):
         for token in ('data-tab="credentials"', 'id="tab-credentials"',
                       "/api/config/credentials", "saveCredentials",
                       "cred_deepseek_api_key", "cred_baidu_appid",
-                      "cred_tmt_secret_id", "cred_github_token"):
+                      "cred_github_token"):
             self.assertIn(token, html)
 
     def test_credentials_not_exposed_on_public_api(self):

@@ -23,16 +23,37 @@ class ConfigTranslateTabTest(unittest.TestCase):
     def test_translate_tab_reads_provider_from_settings(self):
         self.assertIn('id="translateProviderBadge"', self.html)
         self.assertIn("function renderTranslateProvider", self.html)
-        self.assertIn("provider === 'tencent'", self.html)
+        self.assertIn("function providerLabel", self.html)
 
-    def test_translate_tab_can_switch_provider(self):
+    def test_translate_tab_only_offers_baidu(self):
         self.assertIn('id="translateProvider"', self.html)
         self.assertIn('<option value="baidu">百度翻译</option>', self.html)
-        self.assertIn('<option value="tencent">腾讯云 TMT</option>', self.html)
-        self.assertIn("provider: provider", self.html)
+        self.assertNotIn('value="tencent"', self.html)
+        self.assertNotIn("腾讯云 TMT</option>", self.html)
+        self.assertIn("var provider = 'baidu';", self.html)
 
-    def test_no_hardcoded_tencent_badge(self):
+    def test_no_tencent_credential_fields_or_badge(self):
+        self.assertNotIn("cred_tmt_secret_id", self.html)
+        self.assertNotIn("cred_tmt_secret_key", self.html)
         self.assertNotIn(">腾讯云 TMT</span>", self.html)
+        self.assertNotIn("tmt_secret_id", self.server)
+        self.assertNotIn("tmt_secret_key", self.server)
+
+    def test_legacy_tencent_provider_normalizes_to_baidu(self):
+        import sys
+        sys.path.insert(0, str(ROOT / "server"))
+        import config_server as cs
+        cfg = {"translate": {"provider": "tencent", "fields": ["title"]}}
+        out = cs.sanitize_settings(cfg)
+        self.assertEqual(out["translate"]["provider"], "baidu")
+        with self.assertRaises(cs.ConfigValidationError):
+            cs.sanitize_settings({"translate": {"provider": "other"}})
+
+    def test_translator_only_supports_baidu(self):
+        from pipeline.steps import translator
+        self.assertEqual(set(translator.PROVIDERS), {"baidu"})
+        self.assertEqual(translator.DEFAULT_PROVIDER, "baidu")
+        self.assertFalse(hasattr(translator, "_call_tencent_translate"))
 
     def test_translation_status_endpoint_exists(self):
         self.assertIn('"/api/config/translation_status"', self.server)

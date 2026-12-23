@@ -243,6 +243,10 @@ class AnnotationStore:
             except OSError:
                 continue
 
+    def iter_events(self, month: str | None = None) -> list[dict]:
+        """原始事件流水（含 clear 撤销），按文件/行顺序返回，供只读洞察聚合。"""
+        return list(self._iter_records(month))
+
     def latest(self, month: str | None = None) -> list[dict]:
         """按 (标注人, 条目) 折叠，返回当前生效的标注（不含撤销）。"""
         folded: dict[tuple, dict] = {}

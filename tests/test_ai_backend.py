@@ -48,6 +48,22 @@ class BackendAIConfigTest(unittest.TestCase):
         with self.assertRaises(cs.ConfigValidationError):
             cs.sanitize_settings(cfg)
 
+    def test_task_models_validated_and_whitelisted(self):
+        cfg = json.loads((ROOT / "config/settings.json").read_text(encoding="utf-8"))
+        cfg["ai"]["task_models"] = {
+            "summary": " deepseek-strong ", "digest": "",
+            "category": "deepseek-cheap", "bogus": "x",
+        }
+        clean = cs.sanitize_settings(cfg)
+        self.assertEqual(clean["ai"]["task_models"], {
+            "summary": "deepseek-strong", "category": "deepseek-cheap"})
+        cfg["ai"]["task_models"] = {"summary": 123}
+        with self.assertRaises(cs.ConfigValidationError):
+            cs.sanitize_settings(cfg)
+        cfg["ai"]["task_models"] = {"summary": "bad model"}
+        with self.assertRaises(cs.ConfigValidationError):
+            cs.sanitize_settings(cfg)
+
     def test_legacy_shadow_settings_are_normalized(self):
         cfg = json.loads((ROOT / "config/settings.json").read_text(encoding="utf-8"))
         cfg["ai"]["shadow_mode"] = True
@@ -89,7 +105,9 @@ class ReviewExposureTest(unittest.TestCase):
     def test_report_template_has_feedback_controls(self):
         html = (ROOT / "templates" / "weekly_report.html").read_text(encoding="utf-8")
         for needle in ("/api/ai_feedback", "data-ai-fb=\"accept\"",
-                       "data-ai-fb=\"ignore\"", "loadAiFeedback();"):
+                       "data-ai-fb=\"ignore\"", "loadAiFeedback();",
+                       "digest-swap", "digestPicksData", "digest-events",
+                       "initDigestPicks"):
             self.assertIn(needle, html)
 
     def test_unknown_review_verdict_is_not_exposed(self):

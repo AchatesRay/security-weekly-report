@@ -236,11 +236,13 @@ def build_digest(items: list[dict], edition: str,
     }
     stats["called"] = 1
     try:
-        raw = chat_json("digest", payload, max_tokens=1200, config=cfg,
+        raw = chat_json("digest", payload, max_tokens=1800, config=cfg,
                         item_ids=[x.get("item_id", "") for x in accepted[:5]])
         if raw is None:
             raise AIError("任务关闭或预算不足")
         digest = validate_digest(raw, accepted)
+        stats["picks"] = len(digest.get("picks") or [])
+        stats["events"] = len(digest.get("events") or [])
         digest["generated_at"] = datetime.now().isoformat(timespec="seconds")
         digest["mode"] = mode
         atomic_write(AI_DIR / f"digest_{edition}.json", digest)

@@ -1,6 +1,7 @@
-"""翻译模块：非中文标题/摘要 → 中文（腾讯云 TMT / 百度翻译）。
+"""翻译模块：非中文标题/摘要 → 中文（仅百度翻译）。
 
 只翻 settings.translate.fields 指定字段；译文落盘缓存，额度/鉴权错误立即停手。
+腾讯云 TMT 接口已失效，历史配置里的 tencent 一律回退到百度。
 """
 
 import hashlib
@@ -18,19 +19,17 @@ TRANSLATED_ITEMS_PATH = DATA_DIR / "translated_items.json"
 TRANSLATION_STATUS_PATH = DATA_DIR / "translation_status.json"
 
 PROVIDERS = {
-    "tencent": {"label": "腾讯云 TMT", "max_chars": 1500, "interval": 0.22,
-                "price_per_million": 58.0, "quota_note": "免费额度 500 万字符/月"},
     "baidu": {"label": "百度翻译", "max_chars": 1000, "interval": 1.5,
               "price_per_million": 49.0,
               "quota_note": "标准版 5 万字符/月，实名升级后 100 万字符/月"},
 }
-DEFAULT_PROVIDER = "tencent"
+DEFAULT_PROVIDER = "baidu"
 BAIDU_API_URL = "https://fanyi-api.baidu.com/api/trans/vip/translate"
 RETRY_BACKOFF = (1.0, 3.0, 7.0)
 FATAL_MARKERS = ("NoFreeAmount", "UserNotRegistered", "ServiceIsolate",
                  "AuthFailure", "UnauthorizedOperation", "InvalidCredential",
-                 "InsufficientBalance", "No module named", "has no attribute",
-                 "52003", "54001", "54004", "58000", "58001", "58002", "90107")
+                 "InsufficientBalance", "52003", "54001", "54004",
+                 "58000", "58001", "58002", "90107")
 SUPPORTED_FIELDS = ("title", "summary", "ai_summary")
 DEFAULT_TRANSLATE_FIELDS = ("title", "ai_summary")
 
@@ -96,21 +95,13 @@ def _cfg_bool(key: str, default: bool) -> bool:
 
 
 def active_provider() -> str:
+    """只保留百度翻译；旧配置里的 tencent 等值一律回退到百度。"""
     name = str(_translate_cfg.get("provider") or DEFAULT_PROVIDER).strip().lower()
     return name if name in PROVIDERS else DEFAULT_PROVIDER
 
 
 def _provider_meta() -> dict:
     return PROVIDERS[active_provider()]
-
-
-def _get_tencent_creds() -> tuple[str, str]:
-    secrets = load_secrets()
-    sid = (secrets.get("tmt_secret_id") or os.environ.get("TMT_SECRET_ID")
-           or os.environ.get("TENCENT_SECRET_ID"))
-    key = (secrets.get("tmt_secret_key") or os.environ.get("TMT_SECRET_KEY")
-           or os.environ.get("TENCENT_SECRET_KEY"))
-    return sid or "", key or ""
 
 
 def _get_baidu_creds() -> tuple[str, str]:
@@ -123,11 +114,8 @@ def _get_baidu_creds() -> tuple[str, str]:
 
 
 def translation_available() -> bool:
-    if active_provider() == "baidu":
-        appid, key = _get_baidu_creds()
-        return bool(appid and key)
-    sid, key = _get_tencent_creds()
-    return bool(sid and key)
+    appid, key = _get_baidu_creds()
+    return bool(appid and key)
 
 
 def _load_cache():
@@ -188,36 +176,6 @@ def _mark_fatal(err: str) -> bool:
     return False
 
 
-def _call_tencent_translate(text: str) -> str | None:
-    secret_id, secret_key = _get_tencent_creds()
-    if not secret_id or not secret_key:
-        return None
-    try:
-        from tencentcloud.common import credential
-        from tencentcloud.common.profile.client_profile import ClientProfile
-        from tencentcloud.common.profile.http_profile import HttpProfile
-        from tencentcloud.tmt.v20180321 import tmt_client, models
-
-        cred = credential.Credential(secret_id, secret_key)
-        http_profile = HttpProfile()
-        http_profile.reqTimeout = TRANSLATE_TIMEOUT
-        client_profile = ClientProfile()
-        client_profile.httpProfile = http_profile
-        client = tmt_client.TmtClient(cred, "ap-guangzhou", client_profile)
-        req = models.TextTranslateRequest()
-        req.SourceText = text
-        req.Source = "auto"
-        req.Target = "zh"
-        req.ProjectId = 0
-        return client.TextTranslate(req).TargetText
-    except Exception as e:
-        _stats["failures"] += 1
-        err = f"{type(e).__name__}: {e}"
-        if not _mark_fatal(err):
-            print(f"[TRANSLATOR] 腾讯云翻译失败: {err[:200]}")
-        return None
-
-
 def _call_baidu_translate(text: str) -> str | None:
     appid, secret = _get_baidu_creds()
     if not appid or not secret:
@@ -251,9 +209,7 @@ def _call_baidu_translate(text: str) -> str | None:
 
 
 def _call_provider(text: str) -> str | None:
-    if active_provider() == "baidu":
-        return _call_baidu_translate(text)
-    return _call_tencent_translate(text)
+    return _call_baidu_translate(text)
 
 
 def _translate_with_retry(payload: str) -> str | None:
@@ -454,14 +410,6 @@ def _fatal_status_message() -> str:
                   "baidu_appid / baidu_key。"),
         "54001": ("百度翻译签名错误（54001）：通常是密钥填错（APP ID 与密钥不匹配）。"
                   "请核对 config/secrets.json 里的 baidu_appid / baidu_key。"),
-        "UserNotRegistered": ("腾讯云账号未开通机器翻译服务，请在控制台开通后重跑。"
-                              "未翻译内容在报告中保持原文。"),
-        "No module named": ("未装腾讯云 SDK（tencentcloud-sdk-python），无法调用翻译"
-                            "接口。请执行 pip install -r requirements.txt 后重跑；"
-                            "未翻译内容在报告中保持原文。"),
-        "has no attribute": ("腾讯云 SDK 版本与代码不匹配（缺少 TextTranslateRequest "
-                             "接口）。请按 requirements.txt 的锁定版本重装 "
-                             "tencentcloud-sdk-python 后重跑。"),
     }
     if _fatal_code in messages:
         return messages[_fatal_code]
@@ -478,9 +426,12 @@ def run():
             f"缺少上一步产物 {ENHANCED_ITEMS_PATH}，无法翻译（请检查摘要步骤）")
     provider = active_provider()
     label = _provider_meta()["label"]
+    raw_provider = str(_translate_cfg.get("provider") or "").strip().lower()
+    if raw_provider and raw_provider not in PROVIDERS:
+        print(f"[TRANSLATOR] 忽略已失效渠道 {raw_provider}，改用{label}")
     if not translation_available():
-        print(f"[TRANSLATOR] {label}未配置（腾讯云需 TMT_SECRET_ID/TMT_SECRET_KEY，"
-              "百度需 baidu_appid/baidu_key；可从 .env 或 config/secrets.json 读取）")
+        print(f"[TRANSLATOR] {label}未配置（需 baidu_appid/baidu_key；"
+              "可从 .env 或 config/secrets.json 读取）")
         print("[TRANSLATOR] 跳过翻译阶段，非中文内容将保持原文")
         with open(ENHANCED_ITEMS_PATH, "r", encoding="utf-8") as f:
             items = json.load(f)
@@ -496,8 +447,6 @@ def run():
     if _fatal_reason:
         if _fatal_code in ("54004", "NoFreeAmount"):
             status = "quota_exhausted"
-        elif _fatal_code in ("No module named", "has no attribute"):
-            status = "sdk_missing"
         else:
             status = "auth_failed"
         message = _fatal_status_message()

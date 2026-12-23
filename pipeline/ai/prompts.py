@@ -16,7 +16,7 @@ from pipeline.utils import PROJECT_ROOT, atomic_write
 
 # 基础版本号：未被后台覆盖的任务沿用它；被覆盖的任务在缓存键里拼上
 # ``+<task>.<n>``，这样单任务改提示词不会影响其他任务的缓存。
-PROMPT_VERSION = "2026-12-18.2"
+PROMPT_VERSION = "2026-12-22.1"
 PROMPT_STORE_PATH = PROJECT_ROOT / "data" / "state" / "ai_prompts.json"
 PROMPT_SCHEMA = 1
 PROMPT_MIN_CHARS = 20
@@ -45,11 +45,17 @@ DEFAULT_SYSTEM_PROMPTS = {
         "6) 输出 {\"summary\":\"...\",\"evidence\":[{\"quote\":\"...\"}],\"confidence\":0.0}。"
     ),
     "digest": _COMMON + (
-        "任务：根据给定的条目列表，写 3–5 条今日要点和一句趋势判断。要求："
-        "1) 每条要点必须引用 1–3 个真实条目 id；"
-        "2) 不得引入列表之外的事实；要点里出现的数字必须能在被引用条目的标题或摘要中找到；"
-        "3) headline 不超过 40 字，trend 不超过 200 字；"
-        "4) 输出 {\"headline\":\"...\",\"bullets\":[{\"text\":\"...\",\"item_ids\":[\"id\"]}],"
+        "任务：把给定条目编排成“3 篇精选解读 + 10 条事件速览”的今日要点。要求："
+        "1) picks 必须正好 3 篇，优先选择不同信源、不同主题的条目（候选足够时必须不同）；"
+        "每篇给出 item_id 与 reason（不超过 100 字，说明为什么值得精读，写具体事实）；"
+        "2) events 必须正好 10 条，每条给出事件标题 title（不超过 40 字）、"
+        "一句说明 text（不超过 140 字）和 1–4 个 item_ids；"
+        "同一事件的报道/分析合并为一条（多个 item_ids），10 条事件应覆盖不同事件，不要重复；"
+        "3) 所有 item_id 必须来自给定列表；不得引入列表之外的事实；"
+        "picks 的 reason、events 的 title/text 中出现的数字必须能在被引用条目的标题或摘要中找到；"
+        "4) headline 不超过 40 字，trend 不超过 200 字，watchlist 最多 5 条（每条不超过 80 字）；"
+        "5) 输出 {\"headline\":\"...\",\"picks\":[{\"item_id\":\"...\",\"reason\":\"...\"}],"
+        "\"events\":[{\"title\":\"...\",\"text\":\"...\",\"item_ids\":[\"id\"]}],"
         "\"trend\":\"...\",\"watchlist\":[\"...\"]}。"
     ),
     "review": _COMMON + (
@@ -102,6 +108,12 @@ def _load_store() -> dict:
 def _task_record(task: str) -> dict:
     rec = _load_store().get("tasks", {}).get(task)
     if isinstance(rec, dict) and isinstance(rec.get("prompt"), str) and rec["prompt"].strip():
+        # digest 已升级为 picks+events 结构：旧版自定义提示词（只写 bullets）
+        # 与当前 schema 不兼容，自动失效回到默认提示词，避免整块综述一直失败。
+        if task == "digest":
+            prompt = rec["prompt"]
+            if "picks" not in prompt or "events" not in prompt:
+                return {}
         return rec
     return {}
 

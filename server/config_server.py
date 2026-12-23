@@ -203,18 +203,6 @@ _CREDENTIAL_SPEC = {
         "aliases": ("BAIDU_KEY", "BAIDU_SECRET_KEY"),
         "env": ("BAIDU_KEY", "BAIDU_SECRET_KEY"),
     },
-    "tmt_secret_id": {
-        "label": "腾讯云 SecretId", "group": "translate",
-        "secret": "tmt_secret_id",
-        "aliases": ("TMT_SECRET_ID", "TENCENT_SECRET_ID"),
-        "env": ("TMT_SECRET_ID", "TENCENT_SECRET_ID"),
-    },
-    "tmt_secret_key": {
-        "label": "腾讯云 SecretKey", "group": "translate",
-        "secret": "tmt_secret_key",
-        "aliases": ("TMT_SECRET_KEY", "TENCENT_SECRET_KEY"),
-        "env": ("TMT_SECRET_KEY", "TENCENT_SECRET_KEY"),
-    },
     "scholar_api_key": {
         "label": "Semantic Scholar API Key", "group": "optional",
         "secret": "scholar_api_key",
@@ -522,6 +510,7 @@ _ALLOWED_SETTINGS_SPEC = {
               "feed_cache_gzip": bool},
     # 正文抽取：兜底开关 + 单请求硬截止/抓取并发（2026-12-12 提速）
     "fulltext": {"fallback_enabled": bool,
+                 "wayback_fallback": bool,
                  "timeout": (int, float), "concurrency": int},
     # 正文图片本地化：开关、体积/数量/并发限制与本地保留天数
     "images": {"enabled": bool, "max_bytes": int, "max_per_article": int,
@@ -571,6 +560,7 @@ _ALLOWED_SETTINGS_SPEC = {
         "max_input_chars": int,
         "cache_ttl_days": int,
         "tasks": dict,
+        "task_models": dict,
         "thresholds": dict,
     },
 }
@@ -655,6 +645,28 @@ def _sanitize_ai(ai: dict) -> dict:
                 raise ConfigValidationError(f"ai.tasks.{key} 只能是 off/on")
             clean_tasks[key] = mode
         clean["tasks"] = clean_tasks
+    task_models = clean.get("task_models")
+    if task_models is not None:
+        if not isinstance(task_models, dict):
+            raise ConfigValidationError("ai.task_models 必须是对象")
+        allowed_tasks = {"summary", "digest", "review", "category",
+                         "quality", "dedup"}
+        clean_models = {}
+        for key, value in task_models.items():
+            if key not in allowed_tasks:
+                continue
+            if value is None:
+                continue
+            if not isinstance(value, str):
+                raise ConfigValidationError(
+                    f"ai.task_models.{key} 必须是字符串")
+            model = value.strip()
+            if len(model) > 100 or any(ch.isspace() for ch in model):
+                raise ConfigValidationError(
+                    f"ai.task_models.{key} 过长或包含空白字符")
+            if model:
+                clean_models[key] = model
+        clean["task_models"] = clean_models
     thresholds = clean.get("thresholds")
     if thresholds is not None:
         if not isinstance(thresholds, dict):
@@ -759,8 +771,11 @@ def sanitize_settings(raw: dict) -> dict:
                 f"translate.fields 含不支持的字段 {bad}，"
                 f"可选: {list(_TRANSLATE_FIELDS)}")
     tprovider = translate.get("provider")
-    if tprovider is not None and tprovider not in ("tencent", "baidu"):
-        raise ConfigValidationError("translate.provider 只能是 tencent 或 baidu")
+    if tprovider is not None:
+        if str(tprovider).lower() not in ("baidu", "tencent"):
+            raise ConfigValidationError("translate.provider 目前只支持 baidu")
+        # 腾讯云 TMT 接口已失效：旧配置自动归一为百度，后续不再提供切换。
+        translate["provider"] = "baidu"
     tretry = translate.get("retry_times")
     if tretry is not None and not (0 <= tretry <= 5):
         raise ConfigValidationError("translate.retry_times 必须在 0-5 之间")
@@ -1266,6 +1281,8 @@ class ConfigHandler(http.server.SimpleHTTPRequestHandler):
             return self._get_ai_run_report()
         elif path == "/api/config/ai_prompts":
             return self._get_ai_prompts()
+        elif path == "/api/config/insights":
+            return self._get_insights()
 
         # ── 报告页 AI 建议反馈（只读回显；写接口在 POST）──
         if path == "/api/ai_feedback":
@@ -1501,6 +1518,11 @@ class ConfigHandler(http.server.SimpleHTTPRequestHandler):
         """六项任务的当前提示词、版本与上一版。"""
         from pipeline.ai.prompts import prompt_admin_payload
         send_json(self, {"ok": True, **prompt_admin_payload()})
+
+    def _get_insights(self):
+        """标注 / AI 反馈 / AI 运行账本的只读洞察（无写接口）。"""
+        from pipeline.insights import build_insights
+        send_json(self, build_insights())
 
     def _put_ai_prompts(self):
         from pipeline.ai.prompts import save_prompt

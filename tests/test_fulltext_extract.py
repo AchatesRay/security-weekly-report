@@ -228,3 +228,74 @@ class FulltextPairTest(unittest.TestCase):
         for noise in ("热门文章", "侧栏文章一", "示例文章标题", "1天前", "28天前"):
             self.assertNotIn(noise, text)
             self.assertNotIn(noise, content_html)
+
+
+class FulltextGateTest(unittest.TestCase):
+    def test_truncated_summary_tail_triggers_fetch(self):
+        self.assertTrue(ft._summary_looks_truncated("很长的摘要" * 40 + "..."))
+        self.assertTrue(ft._summary_looks_truncated("摘要内容" * 30 + "阅读原文"))
+        self.assertTrue(ft._summary_looks_truncated("summary text " * 20 + "Read more"))
+        self.assertFalse(ft._summary_looks_truncated("正常结尾的摘要。" * 40))
+        self.assertFalse(ft._summary_looks_truncated("短"))
+
+    def test_replace_guard_requires_clearly_longer_body(self):
+        self.assertFalse(ft._should_replace_summary("旧摘要" * 100, "新正文" * 40))
+        self.assertFalse(ft._should_replace_summary("旧摘要" * 60, "新正文" * 60))
+        self.assertTrue(ft._should_replace_summary("旧摘要" * 40, "新正文" * 80))
+        self.assertFalse(ft._should_replace_summary("", "短"))
+        self.assertTrue(ft._should_replace_summary("", "正文" * 120))
+
+    def test_challenge_page_is_rejected_even_with_html_marker(self):
+        html = ("<html><head><title>Just a moment...</title></head>"
+                "<body><script src='/cdn-cgi/challenge-platform/x.js'></script>"
+                "<p>Checking your browser</p></body></html>")
+        with mock.patch.object(ft, "_fallback_enabled", return_value=False), \
+                mock.patch.object(ft, "safe_get") as get:
+            get.return_value = mock.Mock(
+                text=html, url="https://example.com/p", truncated=False,
+                header=lambda name, default="": "text/html")
+            body, _, status, _, _ = ft.fetch_article_content(
+                "https://example.com/p", "t")
+        self.assertIsNone(body)
+        self.assertEqual(status, "challenge_page")
+
+    def test_wayback_fallback_off_by_default(self):
+        with mock.patch.object(ft, "_fallback_enabled", return_value=False), \
+                mock.patch.object(ft, "_wayback_enabled", return_value=False), \
+                mock.patch.object(ft, "safe_get", side_effect=TimeoutError("t")) as get:
+            body, _, status, _, _ = ft.fetch_article_content(
+                "https://example.com/p", "t")
+        self.assertIsNone(body)
+        self.assertEqual(status, "error:TimeoutError")
+        self.assertEqual(get.call_count, 1)
+
+    def test_wayback_fallback_extracts_snapshot(self):
+        article = ("<html><body><article><h1>标题</h1>" +
+                   "<p>" + "这是来自互联网档案馆快照的正文段落。" * 20 + "</p>" +
+                   "</article></body></html>")
+        avail = mock.Mock(text='{"archived_snapshots":{"closest":' +
+                          '{"available":true,"url":' +
+                          '"http://web.archive.org/web/2026/https://example.com/p"}}}')
+        snap = mock.Mock(text=article, url="https://web.archive.org/web/2026/https://example.com/p",
+                         truncated=False,
+                         header=lambda name, default="": "text/html")
+        calls = []
+
+        def fake_get(url, **kwargs):
+            calls.append(url)
+            if url.startswith("https://archive.org/wayback/available"):
+                return avail
+            if url.startswith("https://web.archive.org/"):
+                return snap
+            raise TimeoutError("direct blocked")
+
+        with mock.patch.object(ft, "_fallback_enabled", return_value=False), \
+                mock.patch.object(ft, "_wayback_enabled", return_value=True), \
+                mock.patch.object(ft, "safe_get", side_effect=fake_get):
+            body, _, status, _, _ = ft.fetch_article_content(
+                "https://example.com/p", "标题")
+        self.assertTrue(body and "互联网档案馆快照" in body)
+        self.assertEqual(status, "wayback_ok")
+        self.assertEqual(len(calls), 3)
+        self.assertIn("https%3A%2F%2Fexample.com%2Fp", calls[1])
+        self.assertTrue(calls[2].startswith("https://web.archive.org/"))

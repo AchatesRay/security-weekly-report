@@ -199,6 +199,21 @@ td .btn-icon:hover { color:var(--danger); background:var(--danger-soft); }
 .prompt-meta { font-size:11px;font-weight:400;color:var(--text-muted) }
 .prompt-actions { display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:8px }
 .prompt-state { font-size:11px;color:var(--text-muted) }
+
+/* ── 标注洞察（只读） ───────────────────────────────── */
+.ins-grid { display:grid;grid-template-columns:repeat(auto-fit,minmax(138px,1fr));gap:10px;margin-bottom:14px }
+.ins-stat { background:var(--surface);border:1px solid var(--border-light);border-radius:var(--radius-lg);padding:12px 14px }
+.ins-stat .v { font-size:21px;font-weight:700;line-height:1.2;color:var(--text) }
+.ins-stat .l { font-size:11px;color:var(--text-muted);margin-top:4px }
+.ins-cols { display:grid;grid-template-columns:repeat(auto-fit,minmax(310px,1fr));gap:14px }
+.ins-cols .card { margin-bottom:14px }
+.ins-table { table-layout:auto }
+.ins-table td { white-space:normal;overflow-wrap:anywhere }
+.ins-verdict { display:inline-block;padding:1px 7px;border-radius:3px;font-size:11px;font-weight:500 }
+.ins-verdict.accept { background:var(--success-soft);color:var(--success) }
+.ins-verdict.reject { background:var(--danger-soft);color:var(--danger) }
+.ins-note { font-size:11.5px;color:var(--text-muted);margin-top:2px;line-height:1.55 }
+.ins-empty { color:var(--text-muted);font-size:12px;padding:6px 0 }
 </style>
 </head>
 <body>
@@ -216,6 +231,7 @@ td .btn-icon:hover { color:var(--danger); background:var(--danger-soft); }
       <div class="nav-item" data-tab="translate"><span class="nav-icon">🌐</span> 翻译配置</div>
       <div class="nav-item" data-tab="credentials"><span class="nav-icon">🔑</span> 接口与密钥</div>
       <div class="nav-item" data-tab="ai"><span class="nav-icon">🤖</span> AI 辅助</div>
+      <div class="nav-item" data-tab="insights"><span class="nav-icon">📊</span> 标注洞察</div>
       <div class="nav-item" data-tab="pipeline"><span class="nav-icon">⚡</span> 管道控制</div>
     </nav>
   </aside>
@@ -284,7 +300,7 @@ td .btn-icon:hover { color:var(--danger); background:var(--danger-soft); }
     <!-- Tab: 翻译配置 -->
     <div class="tab-content" id="tab-translate">
       <div class="page-title">🌐 翻译配置</div>
-      <div class="page-desc">选择翻译渠道，并查看最近一次运行实际使用的渠道</div>
+      <div class="page-desc">当前仅保留百度翻译（腾讯云 TMT 接口已失效），并查看最近一次运行实际使用的渠道</div>
       <div class="card">
         <div class="flex gap mb" style="align-items:center;flex-wrap:wrap">
           <span style="font-size:13px;font-weight:600">当前配置</span>
@@ -296,7 +312,6 @@ td .btn-icon:hover { color:var(--danger); background:var(--danger-soft); }
             <label>翻译渠道</label>
             <select id="translateProvider" onchange="renderTranslateProvider(this.value)">
               <option value="baidu">百度翻译</option>
-              <option value="tencent">腾讯云 TMT</option>
             </select>
           </div>
           <div class="form-group" style="max-width:120px">
@@ -308,7 +323,7 @@ td .btn-icon:hover { color:var(--danger); background:var(--danger-soft); }
         <div class="card-desc" id="translateLastRun" style="margin-top:8px">上次运行：读取中…</div>
         <div class="card-desc" style="margin-top:8px">
           保存后<b>下次运行管道时生效</b>（每天 08:00 自动运行，或到「管道控制」手动运行），
-          无需重启后台。切换渠道后译文缓存按渠道隔离，首次会重新调用接口翻译当前窗口条目。
+          无需重启后台。译文缓存仍按 <code>baidu:</code> 前缀保存，已有译文不会重复计费。
         </div>
       </div>
       <button class="btn btn-primary" onclick="saveSettings()">保存翻译配置</button>
@@ -358,8 +373,7 @@ td .btn-icon:hover { color:var(--danger); background:var(--danger-soft); }
         <div class="card-title">🌐 翻译服务</div>
         <div class="flex gap mb" style="align-items:center;flex-wrap:wrap">
           <span class="text-muted" style="font-size:12px">当前渠道</span>
-          <span class="status-badge on" id="credTranslateProviderBadge">读取中…</span>
-          <button class="btn btn-outline btn-sm" onclick="switchTab('translate')">切换渠道</button>
+          <span class="status-badge on" id="credTranslateProviderBadge">百度翻译（唯一渠道）</span>
         </div>
         <div class="cred-section">百度翻译</div>
         <div class="cred-row">
@@ -374,21 +388,6 @@ td .btn-icon:hover { color:var(--danger); background:var(--danger-soft); }
           <div class="cred-line">
             <input type="password" id="cred_baidu_key" placeholder="未配置，请填写" autocomplete="new-password" spellcheck="false">
             <button class="btn btn-outline btn-sm" onclick="clearCredential('baidu_key','百度翻译密钥')">清除</button>
-          </div>
-        </div>
-        <div class="cred-section">腾讯云 TMT</div>
-        <div class="cred-row">
-          <div class="cred-head"><label>SecretId</label><span class="status-badge" id="credStatus_tmt_secret_id">读取中…</span></div>
-          <div class="cred-line">
-            <input type="password" id="cred_tmt_secret_id" placeholder="未配置，请填写" autocomplete="new-password" spellcheck="false">
-            <button class="btn btn-outline btn-sm" onclick="clearCredential('tmt_secret_id','腾讯云 SecretId')">清除</button>
-          </div>
-        </div>
-        <div class="cred-row">
-          <div class="cred-head"><label>SecretKey</label><span class="status-badge" id="credStatus_tmt_secret_key">读取中…</span></div>
-          <div class="cred-line">
-            <input type="password" id="cred_tmt_secret_key" placeholder="未配置，请填写" autocomplete="new-password" spellcheck="false">
-            <button class="btn btn-outline btn-sm" onclick="clearCredential('tmt_secret_key','腾讯云 SecretKey')">清除</button>
           </div>
         </div>
       </div>
@@ -447,10 +446,10 @@ td .btn-icon:hover { color:var(--danger); background:var(--danger-soft); }
         <div class="card-desc" id="aiUsage">今日用量读取中…</div>
       </div>
       <div class="card">
-        <div class="card-title">任务模式</div>
-        <div class="card-desc">六项任务只有关闭/生效两态：摘要与综述进报告；质检只记录；分类置信度达标才改；二审只给建议；去重高置信度才合并。</div>
+        <div class="card-title">任务模式与模型路由</div>
+        <div class="card-desc">六项任务只有关闭/生效两态：摘要与综述进报告；质检只记录；分类置信度达标才改；二审只给建议；去重高置信度才合并。每项任务可单独指定模型，留空则用上方全局模型；模型名会进入缓存键，换模型只失效该任务缓存。</div>
         <table style="width:100%;font-size:13px">
-          <thead><tr><th style="text-align:left">任务</th><th style="text-align:left">模式</th><th style="text-align:left">上次运行</th></tr></thead>
+          <thead><tr><th style="text-align:left">任务</th><th style="text-align:left">模式</th><th style="text-align:left">模型（留空=全局）</th><th style="text-align:left">上次运行</th></tr></thead>
           <tbody id="aiTaskBody"></tbody>
         </table>
       </div>
@@ -474,7 +473,7 @@ td .btn-icon:hover { color:var(--danger); background:var(--danger-soft); }
             <th style="text-align:left">任务</th><th style="text-align:left">模式</th>
             <th style="text-align:right">候选</th><th style="text-align:right">调用</th>
             <th style="text-align:right">采纳</th><th style="text-align:right">回退</th>
-            <th style="text-align:right">花费</th><th style="text-align:left">版本</th>
+            <th style="text-align:right">花费</th><th style="text-align:left">模型</th><th style="text-align:left">版本</th>
             <th style="text-align:left">状态</th>
           </tr></thead>
           <tbody id="aiRunBody"></tbody>
@@ -490,6 +489,62 @@ td .btn-icon:hover { color:var(--danger); background:var(--danger-soft); }
       </div>
       <button class="btn btn-primary" onclick="saveAISettings()">保存 AI 配置</button>
       <div class="text-muted" style="margin-top:8px">保存后下次运行管道生效；测试连接会真实调用一次模型（约几十 token）。</div>
+    </div>
+
+    <!-- Tab: 标注洞察（只读，无写入接口） -->
+    <div class="tab-content" id="tab-insights">
+      <div class="page-title">📊 标注洞察</div>
+      <div class="page-desc">只读聚合选文标注、AI 建议反馈与运行账本；不参与管道、不改配置、无写入入口。</div>
+      <div class="flex" style="margin-bottom:14px">
+        <button class="btn btn-outline btn-sm" onclick="loadInsights()">刷新</button>
+        <span class="text-muted" id="insightsUpdated">尚未加载</span>
+      </div>
+      <div class="ins-grid" id="insightStats"></div>
+      <div class="ins-cols">
+        <div class="card">
+          <div class="card-title">标注原因分布（当前有效 reject）</div>
+          <table class="ins-table"><thead><tr><th>原因</th><th>可调旋钮</th><th style="text-align:right">数量</th></tr></thead><tbody id="insightReasons"></tbody></table>
+        </div>
+        <div class="card">
+          <div class="card-title">信源标注分布（Top 20）</div>
+          <table class="ins-table"><thead><tr><th>信源</th><th style="text-align:right">值得收录</th><th style="text-align:right">不该收录</th><th style="text-align:right">合计</th></tr></thead><tbody id="insightSources"></tbody></table>
+        </div>
+        <div class="card">
+          <div class="card-title">主题标注分布</div>
+          <table class="ins-table"><thead><tr><th>主题</th><th style="text-align:right">值得收录</th><th style="text-align:right">不该收录</th><th style="text-align:right">合计</th></tr></thead><tbody id="insightCategories"></tbody></table>
+        </div>
+        <div class="card">
+          <div class="card-title">AI 审核建议反馈（报告页）</div>
+          <div class="card-desc" id="insightFeedbackSummary"></div>
+          <table class="ins-table"><thead><tr><th>AI 结论</th><th style="text-align:right">采纳</th><th style="text-align:right">忽略</th><th style="text-align:right">需修正</th><th style="text-align:right">采纳率</th></tr></thead><tbody id="insightFeedbackVerdicts"></tbody></table>
+        </div>
+      </div>
+      <div class="card">
+        <div class="card-title">其他原因 / 自由填写备注（近 15 条）</div>
+        <div id="insightOtherNotes"></div>
+      </div>
+      <div class="card">
+        <div class="card-title">最近有效标注（近 20 条）</div>
+        <div class="table-wrap"><table class="ins-table"><thead><tr><th>时间</th><th>判断</th><th>标题</th><th>信源</th><th>原因 / 备注</th></tr></thead><tbody id="insightRecentAnno"></tbody></table></div>
+      </div>
+      <div class="card">
+        <div class="card-title">最近 AI 反馈（近 20 条）</div>
+        <div class="table-wrap"><table class="ins-table"><thead><tr><th>时间</th><th>动作</th><th>AI 结论</th><th>标题</th><th>信源</th><th>备注</th></tr></thead><tbody id="insightRecentFeedback"></tbody></table></div>
+      </div>
+      <div class="ins-cols">
+        <div class="card">
+          <div class="card-title">模型用量与花费（近 60 次运行）</div>
+          <table class="ins-table"><thead><tr><th>模型</th><th>任务</th><th style="text-align:right">调用</th><th style="text-align:right">采纳</th><th style="text-align:right">失败</th><th style="text-align:right">花费</th></tr></thead><tbody id="insightModels"></tbody></table>
+        </div>
+        <div class="card">
+          <div class="card-title">任务累计</div>
+          <table class="ins-table"><thead><tr><th>任务</th><th style="text-align:right">候选</th><th style="text-align:right">调用</th><th style="text-align:right">采纳</th><th style="text-align:right">失败</th><th style="text-align:right">花费</th></tr></thead><tbody id="insightTaskTotals"></tbody></table>
+        </div>
+      </div>
+      <div class="card">
+        <div class="card-title">最近 AI 运行</div>
+        <table class="ins-table"><thead><tr><th>完成时间</th><th>结果</th><th style="text-align:right">采纳</th><th style="text-align:right">失败</th><th style="text-align:right">API 调用</th><th style="text-align:right">花费</th><th>提示</th></tr></thead><tbody id="insightRuns"></tbody></table>
+      </div>
     </div>
 
     <!-- Tab: 管道控制 -->
@@ -570,6 +625,7 @@ function switchTab(name) {
   if (tab) tab.classList.add('active');
   if (name === 'ai') { loadAIStatus(); loadAIRunReport(); loadAIPrompts(); }
   if (name === 'credentials') loadCredentials();
+  if (name === 'insights') loadInsights();
 }
 
 document.querySelectorAll('.nav-item').forEach(function(el) {
@@ -842,27 +898,22 @@ function escAttr(s) { return (''+s).replace(/&/g,'&amp;').replace(/"/g,'&quot;')
 
 // -- Settings (dedup + translate) --
 
-function providerLabel(provider) {
-  return provider === 'tencent' ? '腾讯云 TMT' : '百度翻译';
+function providerLabel() {
+  return '百度翻译';
 }
 
-function renderTranslateProvider(value) {
-  var t = (_settings && _settings.translate) || {};
-  var configured = (t.provider === 'tencent') ? 'tencent' : 'baidu';
-  var p = value || configured;
+function renderTranslateProvider() {
   var sel = document.getElementById('translateProvider');
-  if (sel) sel.value = p;
+  if (sel) sel.value = 'baidu';
   var badge = document.getElementById('translateProviderBadge');
   if (badge) {
-    badge.textContent = providerLabel(p);
-    badge.style.background = p === 'tencent' ? 'var(--accent-soft)' : 'var(--success-soft)';
-    badge.style.color = p === 'tencent' ? 'var(--accent)' : 'var(--success)';
+    badge.textContent = providerLabel();
+    badge.style.background = 'var(--success-soft)';
+    badge.style.color = 'var(--success)';
   }
   var hint = document.getElementById('translateKeyHint');
   if (hint) {
-    hint.innerHTML = (p === 'tencent'
-      ? '腾讯云密钥在 <b>🔑 接口与密钥</b> 页填写（SecretId / SecretKey）。'
-      : '百度翻译密钥在 <b>🔑 接口与密钥</b> 页填写（APPID / 密钥）。')
+    hint.innerHTML = '百度翻译密钥在 <b>🔑 接口与密钥</b> 页填写（APPID / 密钥）。'
       + ' 后台保存的密钥优先于 .env 同名变量。';
   }
 }
@@ -902,8 +953,7 @@ function saveSettings() {
   // 只提交本页可编辑的字段；后端会与现有 settings.json 深合并，
   // 不再整份覆盖（否则滚动窗口/图片/抓取限速等段落会被抹掉）。
   var t = (_settings && _settings.translate) || {};
-  var providerEl = document.getElementById('translateProvider');
-  var provider = providerEl ? providerEl.value : (t.provider === 'tencent' ? 'tencent' : 'baidu');
+  var provider = 'baidu';
   var settings = {
     dedup: {
       similarity_threshold: parseInt(document.getElementById('similarityThreshold').value),
@@ -929,7 +979,7 @@ function saveSettings() {
 
 // -- 接口与密钥 --
 var CREDENTIAL_FIELDS = ['deepseek_api_key','baidu_appid','baidu_key',
-  'tmt_secret_id','tmt_secret_key','scholar_api_key','github_token'];
+  'scholar_api_key','github_token'];
 
 function _credentialSourceText(meta) {
   if (!meta || !meta.configured) return { text: '未配置', cls: 'off' };
@@ -973,10 +1023,7 @@ function renderCredentials() {
   }
 
   var pBadge = document.getElementById('credTranslateProviderBadge');
-  if (pBadge) {
-    var provider = ((_settings && _settings.translate) || {}).provider === 'tencent' ? 'tencent' : 'baidu';
-    pBadge.textContent = providerLabel(provider) + '（当前使用）';
-  }
+  if (pBadge) pBadge.textContent = providerLabel() + '（唯一渠道）';
 }
 
 function loadCredentials() {
@@ -1158,6 +1205,7 @@ function renderAIStatus() {
   var body = document.getElementById('aiTaskBody');
   if (body) {
     var tasks = c.tasks || {};
+    var models = c.task_models || {};
     body.innerHTML = Object.keys(AI_TASK_LABELS).map(function(name) {
       var mode = tasks[name] || 'off';
       return '<tr><td>' + AI_TASK_LABELS[name] + '</td><td>'
@@ -1165,7 +1213,10 @@ function renderAIStatus() {
         + ['off','on'].map(function(m) {
             return '<option value="' + m + '"' + (m === mode ? ' selected' : '') + '>'
               + (m === 'off' ? '关闭' : '生效') + '</option>';
-          }).join('') + '</select></td><td class="text-muted">' + _aiLastText(name) + '</td></tr>';
+          }).join('') + '</select></td><td>'
+        + '<input type="text" id="aiTaskModel_' + name + '" placeholder="' + esc(c.model || 'deepseek-flash')
+        + '" value="' + esc(models[name] || '') + '" style="width:150px"></td>'
+        + '<td class="text-muted">' + _aiLastText(name) + '</td></tr>';
     }).join('');
   }
 }
@@ -1224,6 +1275,7 @@ function renderAIRunReport() {
         + '<td style="text-align:right">' + applied + '</td>'
         + '<td style="text-align:right">' + (x.failed || 0) + '</td>'
         + '<td style="text-align:right">¥' + Number(x.cost_yuan || 0).toFixed(3) + '</td>'
+        + '<td class="text-muted">' + (x.model || '—') + '</td>'
         + '<td class="text-muted">' + (x.prompt_version || '—') + '</td>'
         + '<td>' + _runStatusText(x.status) + '</td></tr>';
     }).join('');
@@ -1250,17 +1302,197 @@ function renderAIRunReport() {
   }
 }
 
+// -- 标注洞察（只读：GET /api/config/insights） --
+var _insightsData = null;
+function _insTime(v) {
+  if (!v) return '—';
+  return String(v).replace('T', ' ').slice(0, 16);
+}
+function _insPct(v) {
+  if (v === null || v === undefined || v === '' || isNaN(Number(v))) return '—';
+  return Math.round(Number(v) * 100) + '%';
+}
+function _insAction(a) {
+  var m = { accept: '采纳', ignore: '忽略', needs_fix: '需修正' };
+  return m[a] || a || '—';
+}
+function _insVerdict(v) {
+  var m = { include: '建议收录', exclude: '建议丢弃', uncertain: '不确定' };
+  return m[v] || v || '—';
+}
+function loadInsights() {
+  var up = document.getElementById('insightsUpdated');
+  if (up) up.textContent = '加载中…';
+  return api('GET', '/api/config/insights').then(function(r) {
+    if (!r || !r.ok) throw new Error((r && r.error) || '读取失败');
+    _insightsData = r;
+    renderInsights();
+  }).catch(function(e) {
+    if (up) up.textContent = '读取失败：' + ((e && e.message) || '请稍后重试');
+  });
+}
+function renderInsights() {
+  var d = _insightsData || {};
+  var a = d.annotations || {}, f = d.ai_feedback || {}, r = d.ai_runs || {};
+  var up = document.getElementById('insightsUpdated');
+  if (up) up.textContent = '更新于 ' + _insTime(d.generated_at) + ' · 只读数据';
+  var totalCost = 0;
+  (r.task_totals || []).forEach(function(x) { totalCost += Number(x.cost_yuan || 0); });
+  var stats = [
+    [a.live_total || 0, '有效标注（原始事件 ' + (a.total_events || 0) + '）'],
+    [a.accept || 0, '值得收录'],
+    [a.reject || 0, '不该收录'],
+    [f.total || 0, 'AI 反馈条数'],
+    [_insPct(f.accept_rate), '报告页建议采纳率'],
+    [r.run_count || 0, 'AI 运行次数'],
+    ['¥' + totalCost.toFixed(3), '累计 API 花费']
+  ];
+  var statsEl = document.getElementById('insightStats');
+  if (statsEl) statsEl.innerHTML = stats.map(function(x) {
+    return '<div class="ins-stat"><div class="v">' + esc(String(x[0])) + '</div><div class="l">' + esc(x[1]) + '</div></div>';
+  }).join('');
+
+  var reasonsEl = document.getElementById('insightReasons');
+  if (reasonsEl) {
+    var reasons = a.by_reason || [];
+    reasonsEl.innerHTML = reasons.length ? reasons.map(function(x) {
+      return '<tr><td>' + esc(x.label || x.code) + '</td><td class="text-muted">' + esc(x.rule || '—') + '</td>'
+        + '<td style="text-align:right">' + esc(String(x.count || 0)) + '</td></tr>';
+    }).join('') : '<tr><td colspan="3" class="ins-empty">暂无有效 reject 标注</td></tr>';
+  }
+  var srcEl = document.getElementById('insightSources');
+  if (srcEl) {
+    var srcs = a.by_source || [];
+    srcEl.innerHTML = srcs.length ? srcs.map(function(x) {
+      return '<tr><td>' + esc(x.source) + '</td><td style="text-align:right">' + esc(String(x.accept || 0))
+        + '</td><td style="text-align:right">' + esc(String(x.reject || 0))
+        + '</td><td style="text-align:right">' + esc(String(x.total || 0)) + '</td></tr>';
+    }).join('') : '<tr><td colspan="4" class="ins-empty">暂无标注</td></tr>';
+  }
+  var catEl = document.getElementById('insightCategories');
+  if (catEl) {
+    var cats = a.by_category || [];
+    catEl.innerHTML = cats.length ? cats.map(function(x) {
+      return '<tr><td>' + esc(x.category) + '</td><td style="text-align:right">' + esc(String(x.accept || 0))
+        + '</td><td style="text-align:right">' + esc(String(x.reject || 0))
+        + '</td><td style="text-align:right">' + esc(String(x.total || 0)) + '</td></tr>';
+    }).join('') : '<tr><td colspan="4" class="ins-empty">暂无标注</td></tr>';
+  }
+
+  var actionMap = {};
+  (f.by_action || []).forEach(function(x) { actionMap[x.action] = x.count; });
+  var fsum = document.getElementById('insightFeedbackSummary');
+  if (fsum) {
+    fsum.textContent = '共 ' + (f.total || 0) + ' 条反馈：采纳 ' + (actionMap.accept || 0)
+      + ' · 忽略 ' + (actionMap.ignore || 0) + ' · 需修正 ' + (actionMap.needs_fix || 0)
+      + '；报告页采纳率 ' + _insPct(f.accept_rate) + '（未登录只读不产生反馈）';
+  }
+  var fvEl = document.getElementById('insightFeedbackVerdicts');
+  if (fvEl) {
+    var fvs = (f.by_verdict || []).filter(function(x) { return x.total > 0; });
+    fvEl.innerHTML = fvs.length ? fvs.map(function(x) {
+      return '<tr><td>' + esc(_insVerdict(x.verdict)) + '</td><td style="text-align:right">' + esc(String(x.accept || 0))
+        + '</td><td style="text-align:right">' + esc(String(x.ignore || 0))
+        + '</td><td style="text-align:right">' + esc(String(x.needs_fix || 0))
+        + '</td><td style="text-align:right">' + esc(_insPct(x.accept_rate)) + '</td></tr>';
+    }).join('') : '<tr><td colspan="5" class="ins-empty">暂无带 AI 结论的反馈</td></tr>';
+  }
+
+  var notesEl = document.getElementById('insightOtherNotes');
+  if (notesEl) {
+    var notes = a.other_notes || [];
+    notesEl.innerHTML = notes.length ? notes.map(function(x) {
+      return '<div style="padding:6px 0;border-bottom:1px dashed var(--border-light)">'
+        + '<div>' + esc(x.title || '(无标题)') + '</div>'
+        + '<div class="ins-note">' + esc(x.source || '未知来源') + ' · ' + esc(_insTime(x.ts)) + '</div>'
+        + '<div style="margin-top:3px">' + esc(x.note) + '</div></div>';
+    }).join('') : '<div class="ins-empty">暂无自由填写备注</div>';
+  }
+
+  var raEl = document.getElementById('insightRecentAnno');
+  if (raEl) {
+    var ra = a.recent || [];
+    raEl.innerHTML = ra.length ? ra.map(function(x) {
+      var v = x.verdict === 'accept'
+        ? '<span class="ins-verdict accept">值得收录</span>'
+        : '<span class="ins-verdict reject">不该收录</span>';
+      var reason = x.reason_label || x.reason || '';
+      if (x.note) reason += (reason ? '：' : '') + x.note;
+      return '<tr><td class="text-muted" style="white-space:nowrap">' + esc(_insTime(x.ts)) + '</td>'
+        + '<td>' + v + '</td>'
+        + '<td>' + esc(x.title || x.item_id || '(无标题)') + '</td>'
+        + '<td>' + esc(x.source || '—') + '</td>'
+        + '<td>' + esc(reason || '—') + '</td></tr>';
+    }).join('') : '<tr><td colspan="5" class="ins-empty">暂无标注</td></tr>';
+  }
+
+  var rfEl = document.getElementById('insightRecentFeedback');
+  if (rfEl) {
+    var rf = f.recent || [];
+    rfEl.innerHTML = rf.length ? rf.map(function(x) {
+      return '<tr><td class="text-muted" style="white-space:nowrap">' + esc(_insTime(x.ts)) + '</td>'
+        + '<td>' + esc(_insAction(x.action)) + '</td>'
+        + '<td>' + esc(_insVerdict(x.ai_verdict)) + '</td>'
+        + '<td>' + esc(x.title || x.item_id || '—') + '</td>'
+        + '<td>' + esc(x.source_name || '—') + '</td>'
+        + '<td>' + esc(x.note || '—') + '</td></tr>';
+    }).join('') : '<tr><td colspan="6" class="ins-empty">暂无 AI 反馈</td></tr>';
+  }
+
+  var mEl = document.getElementById('insightModels');
+  if (mEl) {
+    var models = r.model_totals || [];
+    mEl.innerHTML = models.length ? models.map(function(x) {
+      return '<tr><td>' + esc(x.model) + '</td><td class="text-muted">' + esc((x.tasks || []).join(', ')) + '</td>'
+        + '<td style="text-align:right">' + esc(String(x.calls || 0))
+        + '</td><td style="text-align:right">' + esc(String(x.applied || 0))
+        + '</td><td style="text-align:right">' + esc(String(x.failed || 0))
+        + '</td><td style="text-align:right">¥' + Number(x.cost_yuan || 0).toFixed(3) + '</td></tr>';
+    }).join('') : '<tr><td colspan="6" class="ins-empty">暂无模型调用记录（旧账本可能未记录模型名）</td></tr>';
+  }
+  var ttEl = document.getElementById('insightTaskTotals');
+  if (ttEl) {
+    var tts = r.task_totals || [];
+    ttEl.innerHTML = tts.length ? tts.map(function(x) {
+      return '<tr><td>' + esc(x.label || x.task) + '</td><td style="text-align:right">' + esc(String(x.candidates || 0))
+        + '</td><td style="text-align:right">' + esc(String(x.called || 0))
+        + '</td><td style="text-align:right">' + esc(String(x.applied || 0))
+        + '</td><td style="text-align:right">' + esc(String(x.failed || 0))
+        + '</td><td style="text-align:right">¥' + Number(x.cost_yuan || 0).toFixed(3) + '</td></tr>';
+    }).join('') : '<tr><td colspan="6" class="ins-empty">暂无 AI 运行记录</td></tr>';
+  }
+  var runsEl = document.getElementById('insightRuns');
+  if (runsEl) {
+    var runs = r.recent_runs || [];
+    runsEl.innerHTML = runs.length ? runs.map(function(x) {
+      var notes = (x.notes || []).slice(0, 3).join('；');
+      return '<tr><td class="text-muted" style="white-space:nowrap">' + esc(_insTime(x.finished_at || x.started_at)) + '</td>'
+        + '<td>' + (x.pipeline_status === 'ok' ? '完成' : '未完成') + '</td>'
+        + '<td style="text-align:right">' + esc(String(x.applied || 0))
+        + '</td><td style="text-align:right">' + esc(String(x.failed || 0))
+        + '</td><td style="text-align:right">' + esc(String(x.api_calls || 0))
+        + '</td><td style="text-align:right">¥' + Number(x.cost_yuan || 0).toFixed(3)
+        + '</td><td class="text-muted">' + esc(notes || '—') + '</td></tr>';
+    }).join('') : '<tr><td colspan="7" class="ins-empty">暂无 AI 运行记录</td></tr>';
+  }
+}
+
 function saveAISettings() {
   var tasks = {};
+  var taskModels = {};
   Object.keys(AI_TASK_LABELS).forEach(function(name) {
     var el = document.getElementById('aiTask_' + name);
     if (el) tasks[name] = el.value;
+    var mel = document.getElementById('aiTaskModel_' + name);
+    var mv = mel ? mel.value.trim() : '';
+    if (mv) taskModels[name] = mv;
   });
   var ai = {
     enabled: document.getElementById('aiEnabled').value === 'true',
     model: document.getElementById('aiModel').value.trim() || 'deepseek-flash',
     daily_budget_yuan: parseFloat(document.getElementById('aiBudget').value) || 3,
     tasks: tasks,
+    task_models: taskModels,
   };
   api('PUT', '/api/config/settings', { settings: { ai: ai } }).then(function(r) {
     if (r.ok) {

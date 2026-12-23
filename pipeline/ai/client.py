@@ -13,7 +13,7 @@ import httpx
 
 from . import audit, budget
 from .cache import AICache, cache_key
-from .config import effective_mode
+from .config import effective_mode, resolve_model
 from .prompts import build_user_prompt, get_prompt_version, get_system_prompt
 from .schemas import parse_json_object
 
@@ -39,14 +39,15 @@ def _post_json(url: str, payload: dict, headers: dict, timeout: float) -> dict:
         raise AIError("响应不是合法 JSON") from exc
 
 
-def test_connection(config: dict | None = None) -> tuple[bool, str]:
+def test_connection(config: dict | None = None,
+                    model: str | None = None) -> tuple[bool, str]:
     from .config import load_ai_config
 
     cfg = config or load_ai_config()
     if not cfg.get("api_key"):
         return False, "未配置 DEEPSEEK_API_KEY（请写入 .env 或 config/secrets.json）"
     payload = {
-        "model": cfg["model"],
+        "model": str(model or cfg["model"]),
         "messages": [
             {"role": "system", "content": "只输出 JSON。"},
             {"role": "user", "content": '返回 {"ok":true}'},
@@ -98,23 +99,25 @@ def chat_json(task: str, payload: dict, *, max_tokens: int = 600,
     prompt_version = get_prompt_version(task)
     temp = float(cfg.get("temperature", 0.2)
                  if temperature is None else temperature)
-    key = cache_key(task, prompt_version, cfg["model"],
+    # 分任务模型路由：模型名参与缓存键，切换某个任务的模型只失效该任务缓存。
+    model = resolve_model(cfg, task)
+    key = cache_key(task, prompt_version, model,
                     {"system": system, "user": user, "temperature": temp})
 
     cached = cache.get(key, int(cfg.get("cache_ttl_days", 30)))
     if cached is not None:
         audit.append({"event": "cache_hit", "task": task, "mode": mode,
-                      "item_ids": item_ids or []})
+                      "model": model, "item_ids": item_ids or []})
         return cached
 
     estimate = budget.worst_case_cost(len(system) + len(user), max_tokens)
     if not ledger.reserve(estimate, float(cfg.get("daily_budget_yuan", 3.0))):
         audit.append({"event": "budget_exhausted", "task": task,
-                      "estimate_yuan": estimate})
+                      "model": model, "estimate_yuan": estimate})
         return None
 
     body = {
-        "model": cfg["model"],
+        "model": model,
         "messages": [{"role": "system", "content": system},
                      {"role": "user", "content": user}],
         "response_format": {"type": "json_object"},
@@ -153,7 +156,8 @@ def chat_json(task: str, payload: dict, *, max_tokens: int = 600,
     if data is None:
         ledger.release(estimate)
         audit.append({"event": "error", "task": task, "mode": mode,
-                      "elapsed": elapsed, "error": str(last_error or "未知错误"),
+                      "model": model, "elapsed": elapsed,
+                      "error": str(last_error or "未知错误"),
                       "item_ids": item_ids or []})
         if raise_errors:
             raise AIError(str(last_error or "调用失败"))
@@ -169,7 +173,8 @@ def chat_json(task: str, payload: dict, *, max_tokens: int = 600,
     except Exception as exc:
         ledger.release(estimate)
         audit.append({"event": "error", "task": task, "mode": mode,
-                      "elapsed": elapsed, "error": f"解析失败: {exc}",
+                      "model": model, "elapsed": elapsed,
+                      "error": f"解析失败: {exc}",
                       "finish_reason": choice.get("finish_reason"),
                       "item_ids": item_ids or []})
         if raise_errors:
@@ -184,7 +189,8 @@ def chat_json(task: str, payload: dict, *, max_tokens: int = 600,
     ledger.settle(task, estimate, usage, cost)
     cache.set(key, parsed)
     audit.append({"event": "call", "task": task, "mode": mode,
-                  "model": data.get("model") or cfg["model"],
+                  "model": data.get("model") or model,
+                  "requested_model": model,
                   "prompt_version": prompt_version,
                   "elapsed": elapsed, "input_tokens": in_tokens,
                   "output_tokens": out_tokens, "cache_hit_tokens": hit,

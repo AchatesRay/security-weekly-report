@@ -187,3 +187,13 @@ curl -u "$env:CONFIG_USERNAME:$env:CONFIG_PASSWORD" `
   的业务断言按新口径改为 `not_accepted`）；当日 100 条上屏内容复算，14 条命中规则、
   其中 10 条在滚动库里被清掉（另 4 条被白名单豁免：人工智能/编码代理类）。清理后重跑
   `--skip-fetch`：滚动库 147→92、页面 120→91 条，详情页 0 条残留规则命中。
+
+## 10 只读洞察看板（2026-12-22）
+
+后台侧栏「📊 标注洞察」通过 `GET /api/config/insights` 聚合标注流水、AI 反馈与 AI 运行账本，
+展示原因/信源/主题分布、近 14 天趋势、AI 反馈采纳率与模型/任务花费。
+聚合逻辑在 `pipeline/insights.py`，**只读**：缺失或损坏的文件按空处理，不创建、不修复、
+不修改任何 `data/state/` 文件，也没有写接口；需要调整规则时仍按本文前述“标注 → 调规则”流程走。
+
+口径：`daily` 按原始事件计数（含 `clear`）；`by_reason` / `by_source` / `by_category` 等按
+折叠后的有效标注（最新事件且 verdict 为 accept/reject）统计，`clear_events` 单列。

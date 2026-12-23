@@ -3,7 +3,6 @@
 XML 只在子进程内按信源名从 feed_cache 读取，父进程不序列化整份 XML。
 """
 
-import feedparser
 import gzip
 import hashlib
 import html
@@ -17,6 +16,7 @@ from urllib.parse import urljoin
 import yaml
 
 from ..utils import DATA_DIR, SOURCES_PATH, STATE_DIR, atomic_write, parse_datetime_utc
+from ..utils.feed_xml import parse_feed
 from ..utils.textnorm import item_id
 
 RAW_ITEMS_PATH = DATA_DIR / "raw_items.json"
@@ -124,7 +124,7 @@ def parse_api_secrss(source_info: dict, raw_text: str) -> list[dict]:
 
 def parse_api_arxiv(source_info: dict, raw_text: str) -> list[dict]:
     try:
-        feed = feedparser.parse(raw_text)
+        feed = parse_feed(raw_text)
     except Exception:
         return []
     items = []
@@ -399,7 +399,7 @@ def _parse_source(source: dict) -> tuple[list[dict], list[str]]:
         return items, messages
 
     try:
-        for entry in feedparser.parse(xml_text).entries:
+        for entry in parse_feed(xml_text).entries:
             try:
                 items.append(parse_entry(source, entry))
             except Exception as e:

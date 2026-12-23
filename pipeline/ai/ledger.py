@@ -91,6 +91,16 @@ def _ai_flags() -> dict:
         return {"ai_enabled": None, "key_present": None}
 
 
+def _task_model_map() -> dict:
+    """记录每个任务本轮解析到的模型名（分任务路由）。"""
+    try:
+        from .config import load_ai_config, resolve_model
+        cfg = load_ai_config()
+        return {task: resolve_model(cfg, task) for task in TASK_ORDER}
+    except Exception:
+        return {}
+
+
 def begin_run(run_id: str) -> None:
     """管道开始时建立本轮快照；失败静默（账本不能中断管道）。"""
     with _LOCK:
@@ -208,6 +218,7 @@ def finalize_run(record: dict | None = None) -> dict | None:
                 disabled_reason = "key_missing"
 
             rows = []
+            model_map = _task_model_map()
             for task in TASK_ORDER:
                 stats = _stage_stats(current, task)
                 usage = _task_usage(start, end, task)
@@ -228,6 +239,7 @@ def finalize_run(record: dict | None = None) -> dict | None:
                     "merged": int(stats.get("merged") or 0),
                     "api_calls": usage["api_calls"],
                     "cost_yuan": usage["cost_yuan"],
+                    "model": model_map.get(task, ""),
                     "prompt_version": get_prompt_version(task),
                     "status": ("skipped" if skip_reason
                                else _status(stats)),
