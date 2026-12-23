@@ -220,7 +220,9 @@ def validate_summary(payload: dict, source: str) -> dict:
 
 
 def _digest_item_text(item: dict) -> str:
+    # 来源名也属于模型可见事实：如“Unit 42”中的 42 不应被当成编造数字。
     return ((item.get("title") or "") + " " +
+            (item.get("source_name") or "") + " " +
             (item.get("ai_summary") or item.get("summary") or ""))
 
 

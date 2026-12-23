@@ -209,6 +209,14 @@ class SchemaTest(unittest.TestCase):
         got = schemas.validate_digest(payload, items)
         self.assertIn("5800万美元", got["picks"][0]["reason"])
 
+    def test_digest_allows_source_name_numbers(self):
+        items = self._digest_items()
+        items[0]["source_name"] = "Unit 42"
+        payload = self._digest_payload(items)
+        payload["picks"][0]["reason"] = "Unit 42 拆解代理攻击框架，战术防御思路清晰"
+        got = schemas.validate_digest(payload, items)
+        self.assertIn("Unit 42", got["picks"][0]["reason"])
+
     def test_digest_rejects_duplicate_pick_sources(self):
         items = self._digest_items()
         for i in range(3):
