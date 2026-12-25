@@ -99,9 +99,9 @@ def _sniff_ext(data: bytes) -> str:
 def _rel_path(item_key: str, filename: str) -> str:
     """图片对外路径必须是**站内绝对路径**。
 
-    content_html 是从 data_*.json 取回后注入页面的，而页面本身可能位于
-    `/zhuanjia/cybersec_report.html`；相对路径会按页面位置解析成
-    `/zhuanjia/assets/...`，在线上就是 404。用 `/reports/assets/...` 则同时
+    content_html 是从 data_*.json 取回后注入页面的，而页面本身位于
+    `/cybersec/reports/Security_Reports.html`（或 `/reports/Security_Reports.html`）；相对路径会按页面位置解析成
+    `/cybersec/reports/assets/...`，在线上就是 404。用 `/reports/assets/...` 则同时
     兼容后台（`:8090/`）与 hub 静态服务（`/reports/` → cybersec/reports/）。
     """
     return f"/reports/assets/img/{item_key}/{filename}"
