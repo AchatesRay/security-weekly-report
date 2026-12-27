@@ -252,6 +252,13 @@ class SchemaTest(unittest.TestCase):
 
 
 class ClientTest(unittest.TestCase):
+    def setUp(self):
+        # chat_json 会调用 audit.append 写真实 data/state/ai_audit.jsonl；
+        # 单测必须隔离，避免污染运行账本。
+        patcher = mock.patch.object(client.audit, "append")
+        self.audit_append = patcher.start()
+        self.addCleanup(patcher.stop)
+
     def test_call_then_cache_hit(self):
         with tempfile.TemporaryDirectory() as tmp:
             settings = Path(tmp) / "settings.json"
