@@ -9,7 +9,7 @@
 
 | # | 模块 | 输入 | 输出 | 职责 | 失败处理 |
 |---|------|------|------|------|------|
-| 1 | fetcher | 117 个主配置（46 每日 + 55 每周观察） | `raw_items.json` | 并发抓取 RSS/API/Scraper 信源，API 密钥按平台下发，信源健康监测；支持 ETag/Last-Modified/304、同主机限速与 Retry-After、按源覆盖超时；**成功响应 XML 写入 `data/state/feed_cache/`（默认 gzip，旧明文缓存自动兼容迁移），raw_items 只留源级元数据**；304 时复用缓存 | 单信源失败不阻断；连续失败进入指数退避重试 |
+| 1 | fetcher | 117 个主配置（启用 101 = 46 每日 + 55 每周观察，停用 16 留档） | `raw_items.json` | 并发抓取 RSS/API/Scraper 信源，API 密钥按平台下发，信源健康监测；支持 ETag/Last-Modified/304、同主机限速与 Retry-After、按源覆盖超时；**成功响应 XML 写入 `data/state/feed_cache/`（默认 gzip，旧明文缓存自动兼容迁移），raw_items 只留源级元数据**；304 时复用缓存 | 单信源失败不阻断；连续失败进入指数退避重试 |
 | 2 | parser | `raw_items.json` + `data/state/feed_cache/` | `parsed_items.json` | XML→统一 dict，HTML 去标签，时间统一归一到 UTC；解析前经 `feed_xml.parse_feed()` 在**内存**修复裸 `&`/未知实体/控制字符，超 1.5MB 按前 80 个完整条目截断并补根闭合（空结果回退全量，不改写缓存原文）；按信源并行（子进程只拿源名、自读 `feed_cache`，兼容旧版内联 `xml_text`）；正文 HTML 只存原始值，留到报告阶段对最终上屏条目做白名单净化 | 中止 |
 | 3 | deduplicator | `parsed_items.json` | `deduped_items.json` | URL 规范化去重（剥追踪参数）+ rapidfuzz 标题相似去重（阈值 75%），过期过滤（>7 天） | 中止 |
 | 4 | keyword\_filter (stage1) | `deduped_items.json` | `parsed_items.json` | 标题+前200字快速评分，**<30 分提前丢弃**，减少全文抓取量 | 中止 |
@@ -65,8 +65,8 @@ AI 不是第 10 步：它在第 6 步「评分分类」之后、第 7 步「摘�
   `standalone_score: false`：仍参与分类，但不再单独计分，避免厂商稿靠产品名词堆到收录线。
 - 标题以 `Introducing/发布/推出/上线/Marketplace` 开头且深度不足的发布稿，相关性封顶 45，
   不会仅凭产品名词进入收录。
-- 报告在每个主题分组内按发布时间倒序（同日按相关性分降序）；顶部筛选条分「范围（收录/收藏/待复核）+ 主题（全部 + 6 类）」两行，筛选状态记录在地址 `?v=&c=`（⑦ 商业动态隐藏），正文按单篇 JSON 按需加载（分类 JSON 仅在过渡期作旧页面兜底）。
-  单信源每周最多 3 条，同一系列每周最多 1 条。
+- 报告在每个主题分组内按发布时间倒序（同日按相关性分降序）；顶部筛选条分「范围（收录/收藏/待复核）+ 主题（全部 + 6 类，另有 `未分类` 兜底组）」两行，筛选状态记录在地址 `?v=&c=`（⑦ 商业动态隐藏），正文按单篇 JSON 按需加载（分类 JSON 仅在过渡期作旧页面兜底）。
+  当前 `report.rolling.max_per_source=0`、`max_per_series=0`（0 = 不限）；如需限制单信源/同系列展示条数，改 `config/settings.json` 对应项。
 
 #### 两个分数：门槛分与证据强度
 

@@ -180,15 +180,30 @@
 
 ### 评分关键词 (`config/scoring_keywords.json`)
 
+顶层分为三档词表（`strong` / `medium` / `weak`），每档为 `{"weight": 分值, "keywords": [...]}`：
+
 ```json
 {
-  "强": [{"word": "CVE-2024-", "score": 30, "category": "③ 漏洞态势...", "content_type": "漏洞披露"}],
-  "中": [{"word": "ransomware", "score": 15, "category": "② 威胁情报..."}],
-  "弱": [{"word": "security", "score": 5}]
+  "strong": {
+    "weight": 30,
+    "keywords": [
+      {"text": "AI models", "type": "core", "categories": ["① AI/LLM 安全"]}
+    ]
+  },
+  "medium": {"weight": 15, "keywords": []},
+  "weak": {"weight": 5, "keywords": []}
 }
 ```
 
-每个关键词可选字段：`word`(匹配词), `score`(权重), `category`(分类), `content_type`(内容类型), `region`(地域)。
+每个关键词条目字段：
+
+- `text`（必填）：匹配词；
+- `type`（可选）：`core` / `normal`（`medium` 档用于 `pairing_rules` 梯度计分，缺省按 `normal`）；
+- `categories`（可选）：归属主题分类列表；
+- `content_types`（可选）：归属内容类型列表；
+- `note`（可选）：人工备注，不参与计分。
+
+同文件还包含 `pairing_rules`（中/弱词梯度系数）、`category_weights`、`content_type_weights`、`content_types`、`position_multipliers`、`thresholds`、`content_caps`、`negative_filters`、`ambiguity_rules`、`commercial_filters` 等配置。改词表后必须跑 `scripts/scoring_golden_test.py` 与 `scripts/classification_regression.py`。
 
 ### 收藏标签 (`config/favorite_tags.json`)
 
