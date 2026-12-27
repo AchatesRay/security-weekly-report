@@ -25,7 +25,8 @@ body { font-family:"Microsoft YaHei","微软雅黑",sans-serif; background:var(-
 .sidebar-header h2 { font-size:15px; font-weight:600; letter-spacing:-0.3px; }
 .sidebar-header h2 span { color:var(--accent); }
 .nav { flex:1; padding:8px; overflow-y:auto; }
-.nav-item { display:flex; align-items:center; gap:8px; padding:8px 10px; border-radius:var(--radius); cursor:pointer; transition:background .12s; margin-bottom:1px; font-size:12px; font-weight:500; color:var(--text-secondary); }
+.nav-item { display:flex; align-items:center; gap:8px; width:100%; padding:8px 10px; border:0; border-radius:var(--radius); background:none; cursor:pointer; transition:background .12s; margin-bottom:1px; font:inherit; font-size:12px; font-weight:500; color:var(--text-secondary); text-align:left; }
+.nav-item:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
 .nav-item:hover { background:rgba(0,0,0,0.03); }
 .nav-item.active { background:var(--accent-soft); color:var(--accent); font-weight:600; }
 .nav-icon { width:16px; text-align:center; font-size:14px; }
@@ -250,14 +251,14 @@ td .btn-icon:hover { color:var(--danger); background:var(--danger-soft); }
       <div class="sidebar-badge">Admin Panel</div>
       <h2>安全<span>管理</span></h2>
     </div>
-    <nav class="nav" id="nav">
-      <div class="nav-item active" data-tab="sources">信源管理</div>
-      <div class="nav-item" data-tab="dedup">去重策略</div>
-      <div class="nav-item" data-tab="translate">翻译设置</div>
-      <div class="nav-item" data-tab="credentials">翻译与 API 密钥</div>
-      <div class="nav-item" data-tab="ai">AI 设置</div>
-      <div class="nav-item" data-tab="insights">标注统计</div>
-      <div class="nav-item" data-tab="pipeline">运行与日志</div>
+    <nav class="nav" id="nav" role="tablist" aria-label="后台导航">
+      <button type="button" class="nav-item active" id="nav-sources" data-tab="sources" role="tab" aria-selected="true" aria-controls="tab-sources" tabindex="0">信源管理</button>
+      <button type="button" class="nav-item" id="nav-dedup" data-tab="dedup" role="tab" aria-selected="false" aria-controls="tab-dedup" tabindex="-1">去重策略</button>
+      <button type="button" class="nav-item" id="nav-translate" data-tab="translate" role="tab" aria-selected="false" aria-controls="tab-translate" tabindex="-1">翻译设置</button>
+      <button type="button" class="nav-item" id="nav-credentials" data-tab="credentials" role="tab" aria-selected="false" aria-controls="tab-credentials" tabindex="-1">翻译与 API 密钥</button>
+      <button type="button" class="nav-item" id="nav-ai" data-tab="ai" role="tab" aria-selected="false" aria-controls="tab-ai" tabindex="-1">AI 设置</button>
+      <button type="button" class="nav-item" id="nav-insights" data-tab="insights" role="tab" aria-selected="false" aria-controls="tab-insights" tabindex="-1">标注统计</button>
+      <button type="button" class="nav-item" id="nav-pipeline" data-tab="pipeline" role="tab" aria-selected="false" aria-controls="tab-pipeline" tabindex="-1">运行与日志</button>
     </nav>
   </aside>
 
@@ -265,13 +266,13 @@ td .btn-icon:hover { color:var(--danger); background:var(--danger-soft); }
   <div class="main">
 
     <!-- Tab: 信源管理 -->
-    <div class="tab-content active" id="tab-sources">
+    <div class="tab-content active" id="tab-sources" role="tabpanel" aria-labelledby="nav-sources">
       <div class="page-title">信源管理</div>
       <div class="page-desc">管理 RSS/API 信源的启用状态和基本参数</div>
       <div class="card" style="padding:0;display:flex;flex-direction:column">
         <div style="display:flex;align-items:center;gap:12px;padding:10px 20px;border-bottom:1px solid var(--border-light);flex-shrink:0;background:var(--surface)">
           <span style="font-size:13px;font-weight:600;white-space:nowrap">共 <span id="sourceCount">0</span> 个信源 <span id="sourceStats" style="font-weight:400;font-size:12px;color:var(--text-muted);margin-left:4px"></span></span>
-          <input type="text" id="sourceFilterSearch" placeholder="搜索信源名称或 URL" style="flex:1;min-width:80px;padding:6px 10px;border:1px solid var(--border);border-radius:var(--radius);font-size:12px" oninput="renderSources()">
+          <input type="text" id="sourceFilterSearch" aria-label="搜索信源名称或 URL" placeholder="搜索信源名称或 URL" style="flex:1;min-width:80px;padding:6px 10px;border:1px solid var(--border);border-radius:var(--radius);font-size:12px" oninput="renderSources()">
           <span class="text-muted" id="sourceFilterCount" style="font-size:12px;white-space:nowrap"></span>
           <button class="btn btn-outline btn-sm" onclick="addSource()" style="flex-shrink:0">+ 新增信源</button>
           <button class="btn btn-primary btn-sm" onclick="saveSources()" style="flex-shrink:0">保存更改</button>
@@ -299,14 +300,14 @@ td .btn-icon:hover { color:var(--danger); background:var(--danger-soft); }
     </div>
 
     <!-- Tab: 去重策略 -->
-    <div class="tab-content" id="tab-dedup">
+    <div class="tab-content" id="tab-dedup" role="tabpanel" aria-labelledby="nav-dedup">
       <div class="page-title">去重策略</div>
       <div class="page-desc">配置标题相似度阈值和内容保留策略</div>
       <div class="card">
         <div class="card-title">标题相似度阈值</div>
         <div class="card-desc">标题相似度高于此值的视为重复内容，合并信源来源</div>
         <div class="flex gap">
-          <input type="range" id="similarityThreshold" min="50" max="100" step="1" style="flex:1;max-width:300px" oninput="document.getElementById('thresholdVal').textContent=this.value">
+          <input type="range" id="similarityThreshold" aria-label="标题相似度阈值" min="50" max="100" step="1" style="flex:1;max-width:300px" oninput="document.getElementById('thresholdVal').textContent=this.value">
           <span id="thresholdVal" style="font-weight:600;font-size:18px;min-width:30px">85</span>
         </div>
       </div>
@@ -315,7 +316,7 @@ td .btn-icon:hover { color:var(--danger); background:var(--danger-soft); }
         <div class="card-desc">只保留最近 N 天的内容，超出此天数的自动过滤</div>
         <div class="form-row">
           <div class="form-group" style="max-width:120px">
-            <input type="number" id="maxDays" min="1" max="90" value="7">
+            <input type="number" id="maxDays" aria-label="内容保留天数" min="1" max="90" value="7">
           </div>
         </div>
       </div>
@@ -323,7 +324,7 @@ td .btn-icon:hover { color:var(--danger); background:var(--danger-soft); }
     </div>
 
     <!-- Tab: 翻译配置 -->
-    <div class="tab-content" id="tab-translate">
+    <div class="tab-content" id="tab-translate" role="tabpanel" aria-labelledby="nav-translate">
       <div class="page-title">翻译设置</div>
       <div class="page-desc">当前仅保留百度翻译（腾讯云 TMT 接口已失效），并查看最近一次运行实际使用的渠道</div>
       <div class="card">
@@ -334,13 +335,13 @@ td .btn-icon:hover { color:var(--danger); background:var(--danger-soft); }
         </div>
         <div class="form-row">
           <div class="form-group" style="max-width:180px">
-            <label>翻译渠道</label>
+            <label for="translateProvider">翻译渠道</label>
             <select id="translateProvider" onchange="renderTranslateProvider(this.value)">
               <option value="baidu">百度翻译</option>
             </select>
           </div>
           <div class="form-group" style="max-width:120px">
-            <label>超时时长（秒）</label>
+            <label for="translateTimeout">超时时长（秒）</label>
             <input type="number" id="translateTimeout" min="3" max="30" value="8">
           </div>
         </div>
@@ -355,7 +356,7 @@ td .btn-icon:hover { color:var(--danger); background:var(--danger-soft); }
     </div>
 
     <!-- Tab: 翻译与 API 密钥 -->
-    <div class="tab-content" id="tab-credentials">
+    <div class="tab-content" id="tab-credentials" role="tabpanel" aria-labelledby="nav-credentials">
       <div class="page-title">翻译与 API 密钥</div>
       <div class="page-desc">填写百度翻译与可选 API 的密钥；AI 接口地址与密钥请在「AI 设置」页填写。</div>
 
@@ -378,14 +379,14 @@ td .btn-icon:hover { color:var(--danger); background:var(--danger-soft); }
           <span class="status-badge on" id="credTranslateProviderBadge">百度翻译（唯一渠道）</span>
         </div>
         <div class="cred-row">
-          <div class="cred-head"><label>APPID</label><span class="status-badge" id="credStatus_baidu_appid">读取中…</span></div>
+          <div class="cred-head"><label for="cred_baidu_appid">APPID</label><span class="status-badge" id="credStatus_baidu_appid">读取中…</span></div>
           <div class="cred-line">
             <input type="password" id="cred_baidu_appid" placeholder="未配置，请填写" autocomplete="new-password" spellcheck="false">
             <button class="btn btn-outline btn-sm" onclick="clearCredential('baidu_appid','百度翻译 APPID')">清除</button>
           </div>
         </div>
         <div class="cred-row" style="margin-bottom:0">
-          <div class="cred-head"><label>密钥</label><span class="status-badge" id="credStatus_baidu_key">读取中…</span></div>
+          <div class="cred-head"><label for="cred_baidu_key">密钥</label><span class="status-badge" id="credStatus_baidu_key">读取中…</span></div>
           <div class="cred-line">
             <input type="password" id="cred_baidu_key" placeholder="未配置，请填写" autocomplete="new-password" spellcheck="false">
             <button class="btn btn-outline btn-sm" onclick="clearCredential('baidu_key','百度翻译密钥')">清除</button>
@@ -396,14 +397,14 @@ td .btn-icon:hover { color:var(--danger); background:var(--danger-soft); }
       <div class="card">
         <div class="card-title">可选 API</div>
         <div class="cred-row">
-          <div class="cred-head"><label>Semantic Scholar API Key</label><span class="status-badge" id="credStatus_scholar_api_key">读取中…</span></div>
+          <div class="cred-head"><label for="cred_scholar_api_key">Semantic Scholar API Key</label><span class="status-badge" id="credStatus_scholar_api_key">读取中…</span></div>
           <div class="cred-line">
             <input type="password" id="cred_scholar_api_key" placeholder="未配置，可留空" autocomplete="new-password" spellcheck="false">
             <button class="btn btn-outline btn-sm" onclick="clearCredential('scholar_api_key','Semantic Scholar API Key')">清除</button>
           </div>
         </div>
         <div class="cred-row" style="margin-bottom:0">
-          <div class="cred-head"><label>GitHub Token</label><span class="status-badge" id="credStatus_github_token">读取中…</span></div>
+          <div class="cred-head"><label for="cred_github_token">GitHub Token</label><span class="status-badge" id="credStatus_github_token">读取中…</span></div>
           <div class="cred-line">
             <input type="password" id="cred_github_token" placeholder="未配置，可留空" autocomplete="new-password" spellcheck="false">
             <button class="btn btn-outline btn-sm" onclick="clearCredential('github_token','GitHub Token')">清除</button>
@@ -420,7 +421,7 @@ td .btn-icon:hover { color:var(--danger); background:var(--danger-soft); }
     </div>
 
     <!-- Tab: AI 设置 -->
-    <div class="tab-content" id="tab-ai">
+    <div class="tab-content" id="tab-ai" role="tabpanel" aria-labelledby="nav-ai">
       <div class="page-title">AI 设置</div>
       <div class="page-desc">配置接口密钥、模型和各功能使用的模型；保存后下次运行生效。</div>
 
@@ -432,20 +433,20 @@ td .btn-icon:hover { color:var(--danger); background:var(--danger-soft); }
         </div>
         <div class="form-row">
           <div class="form-group" style="max-width:130px">
-            <label>总开关</label>
+            <label for="aiEnabled">总开关</label>
             <select id="aiEnabled"><option value="false">关闭</option><option value="true">启用</option></select>
           </div>
           <div class="form-group" style="max-width:130px">
-            <label>日预算（元）</label>
+            <label for="aiBudget">日预算（元）</label>
             <input type="number" id="aiBudget" min="0.1" max="100" step="0.1" value="3">
           </div>
           <div class="form-group" style="max-width:360px">
-            <label>默认 API 地址</label>
+            <label for="credAiBaseUrl">默认 API 地址</label>
             <input type="text" id="credAiBaseUrl" placeholder="https://api.deepseek.com" autocomplete="off">
           </div>
         </div>
         <div class="cred-row">
-          <div class="cred-head"><label>全局 API Key</label><span class="status-badge" id="credStatus_deepseek_api_key">读取中…</span></div>
+          <div class="cred-head"><label for="cred_deepseek_api_key">全局 API Key</label><span class="status-badge" id="credStatus_deepseek_api_key">读取中…</span></div>
           <div class="cred-line">
             <input type="password" id="cred_deepseek_api_key" placeholder="未配置，请填写" autocomplete="new-password" spellcheck="false">
             <button class="btn btn-outline btn-sm" onclick="clearCredential('deepseek_api_key','全局 API Key')">清除</button>
@@ -476,7 +477,7 @@ td .btn-icon:hover { color:var(--danger); background:var(--danger-soft); }
         <div class="card-desc">不单独选择时使用全局默认模型；每项功能可单独指定模型。</div>
         <div class="form-row">
           <div class="form-group" style="max-width:260px">
-            <label>全局默认模型</label>
+            <label for="aiModel">全局默认模型</label>
             <select id="aiModel"></select>
           </div>
         </div>
@@ -534,7 +535,7 @@ td .btn-icon:hover { color:var(--danger); background:var(--danger-soft); }
     </div>
 
     <!-- Tab: 标注统计（只读，无写入接口） -->
-    <div class="tab-content" id="tab-insights">
+    <div class="tab-content" id="tab-insights" role="tabpanel" aria-labelledby="nav-insights">
       <div class="page-title">标注统计</div>
       <div class="page-desc">只读聚合选文标注、AI 建议反馈与运行账本；不参与管道、不改配置、无写入入口。</div>
       <div class="flex" style="margin-bottom:14px">
@@ -590,7 +591,7 @@ td .btn-icon:hover { color:var(--danger); background:var(--danger-soft); }
     </div>
 
     <!-- Tab: 管道控制 -->
-    <div class="tab-content" id="tab-pipeline">
+    <div class="tab-content" id="tab-pipeline" role="tabpanel" aria-labelledby="nav-pipeline">
       <div class="page-title">运行与日志</div>
       <div class="page-desc">运行完整数据处理管道，查看运行日志</div>
       <div class="card">
@@ -660,7 +661,10 @@ function api(method, path, body) {
 // -- Tab switching --
 function switchTab(name) {
   document.querySelectorAll('.nav-item').forEach(function(n){
-    n.classList.toggle('active', n.dataset.tab === name);
+    var on = n.dataset.tab === name;
+    n.classList.toggle('active', on);
+    n.setAttribute('aria-selected', on ? 'true' : 'false');
+    n.tabIndex = on ? 0 : -1;
   });
   document.querySelectorAll('.tab-content').forEach(function(t){ t.classList.remove('active'); });
   var tab = document.getElementById('tab-' + name);
@@ -670,8 +674,20 @@ function switchTab(name) {
   if (name === 'insights') loadInsights();
 }
 
-document.querySelectorAll('.nav-item').forEach(function(el) {
+var _navTabs = Array.prototype.slice.call(document.querySelectorAll('.nav-item'));
+_navTabs.forEach(function(el, idx) {
   el.addEventListener('click', function() { switchTab(el.dataset.tab); });
+  el.addEventListener('keydown', function(e) {
+    var k = e.key, next = idx;
+    if (k === 'ArrowRight') next = (idx + 1) % _navTabs.length;
+    else if (k === 'ArrowLeft') next = (idx - 1 + _navTabs.length) % _navTabs.length;
+    else if (k === 'Home') next = 0;
+    else if (k === 'End') next = _navTabs.length - 1;
+    else return;
+    e.preventDefault();
+    _navTabs[next].focus();
+    switchTab(_navTabs[next].dataset.tab);
+  });
 });
 
 // -- Sources --
@@ -879,14 +895,14 @@ function renderSources() {
       var i = _sources.indexOf(s);
       visibleCount++;
       html += '<tr>' +
-        '<td><label class="toggle"><input type="checkbox" ' + (s.enabled?'checked':'') + ' onchange="toggleSource(' + i + ')"><span class="toggle-slider"></span></label></td>' +
-        '<td><input value="' + escAttr(s.name) + '" onchange="_sources[' + i + '].name=this.value;dirtySources=true" class="name-input"></td>' +
+        '<td><label class="toggle"><input type="checkbox" aria-label="启用信源" ' + (s.enabled?'checked':'') + ' onchange="toggleSource(' + i + ')"><span class="toggle-slider"></span></label></td>' +
+        '<td><input value="' + escAttr(s.name) + '" aria-label="信源名称" onchange="_sources[' + i + '].name=this.value;dirtySources=true" class="name-input"></td>' +
         '<td>' + renderSourceStatus(i) + sourceMetaLine(s) + '</td>' +
-        '<td class="url-cell" title="' + escAttr(s.url) + '"><input value="' + escAttr(s.url) + '" onchange="_sources[' + i + '].url=this.value;dirtySources=true"></td>' +
-        '<td><select onchange="_sources[' + i + '].type=this.value;dirtySources=true"><option value="rss"' + (s.type==='rss'?' selected':'') + '>RSS</option><option value="api"' + (s.type==='api'?' selected':'') + '>API</option><option value="scraper"' + (s.type==='scraper'?' selected':'') + '>爬虫</option></select></td>' +
-        '<td><select onchange="_sources[' + i + '].schedule=this.value;dirtySources=true"><option value="daily"' + (s.schedule==='weekly'?'':' selected') + '>日更</option><option value="weekly"' + (s.schedule==='weekly'?' selected':'') + '>周更</option></select></td>' +
-        '<td><select onchange="_sources[' + i + '].language=this.value;dirtySources=true"><option value="en"' + (s.language==='en'?' selected':'') + '>EN</option><option value="zh"' + (s.language==='zh'?' selected':'') + '>ZH</option></select></td>' +
-        '<td><select onchange="_sources[' + i + '].group=this.value;dirtySources=true">' + groupOptions().map(function(g){ return '<option value="' + g + '"' + (s.group===g?' selected':'') + '>' + g + '</option>'; }).join('') + '</select></td>' +
+        '<td class="url-cell" title="' + escAttr(s.url) + '"><input value="' + escAttr(s.url) + '" aria-label="信源 URL" onchange="_sources[' + i + '].url=this.value;dirtySources=true"></td>' +
+        '<td><select aria-label="抓取方式" onchange="_sources[' + i + '].type=this.value;dirtySources=true"><option value="rss"' + (s.type==='rss'?' selected':'') + '>RSS</option><option value="api"' + (s.type==='api'?' selected':'') + '>API</option><option value="scraper"' + (s.type==='scraper'?' selected':'') + '>爬虫</option></select></td>' +
+        '<td><select aria-label="更新频率" onchange="_sources[' + i + '].schedule=this.value;dirtySources=true"><option value="daily"' + (s.schedule==='weekly'?'':' selected') + '>日更</option><option value="weekly"' + (s.schedule==='weekly'?' selected':'') + '>周更</option></select></td>' +
+        '<td><select aria-label="语言" onchange="_sources[' + i + '].language=this.value;dirtySources=true"><option value="en"' + (s.language==='en'?' selected':'') + '>EN</option><option value="zh"' + (s.language==='zh'?' selected':'') + '>ZH</option></select></td>' +
+        '<td><select aria-label="分组" onchange="_sources[' + i + '].group=this.value;dirtySources=true">' + groupOptions().map(function(g){ return '<option value="' + g + '"' + (s.group===g?' selected':'') + '>' + g + '</option>'; }).join('') + '</select></td>' +
         '<td><button class="btn-icon" onclick="removeSource(' + i + ')" title="删除此信源">✕</button></td>' +
         '</tr>';
     });
@@ -1270,17 +1286,17 @@ function _aiModelRowHtml(name, label, provider, baseUrl, hasOwnKey) {
   var hasAdvanced = !!(label || provider || baseUrl);
   return '<tr data-model-row data-original-name="' + esc(name) + '" data-clear-key="0">'
     + '<td><div class="ai-model-main">'
-    + '<input type="text" class="ai-model-name" value="' + esc(name) + '" placeholder="如 deepseek-reasoner">'
+    + '<input type="text" class="ai-model-name" aria-label="模型名" value="' + esc(name) + '" placeholder="如 deepseek-reasoner">'
     + '<button type="button" class="btn btn-outline btn-sm ai-model-advanced-toggle" onclick="toggleAIModelAdvanced(this)">' + (hasAdvanced ? '收起' : '高级') + '</button>'
     + '</div>'
     + '<div class="ai-model-advanced"' + (hasAdvanced ? '' : ' hidden') + '>'
-    + '<div><label>显示名</label><input type="text" class="ai-model-label" value="' + esc(label) + '" placeholder="可留空"></div>'
-    + '<div><label>接口协议</label><select class="ai-model-provider">' + provOpts + '</select></div>'
-    + '<div><label>API 地址</label><input type="text" class="ai-model-base" value="' + esc(baseUrl) + '" placeholder="留空沿用全局"></div>'
+    + '<div><label>显示名</label><input type="text" class="ai-model-label" aria-label="显示名" value="' + esc(label) + '" placeholder="可留空"></div>'
+    + '<div><label>接口协议</label><select class="ai-model-provider" aria-label="接口协议">' + provOpts + '</select></div>'
+    + '<div><label>API 地址</label><input type="text" class="ai-model-base" aria-label="API 地址" value="' + esc(baseUrl) + '" placeholder="留空沿用全局"></div>'
     + '</div>'
     + '<div class="row-error" data-role="row-error" hidden></div></td>'
     + '<td><div class="ai-model-key-wrap">'
-    + '<input type="password" class="ai-model-key" placeholder="' + (hasOwnKey ? '已配置，留空不变' : '留空沿用全局密钥') + '" autocomplete="new-password" spellcheck="false">'
+    + '<input type="password" class="ai-model-key" aria-label="模型 API Key" placeholder="' + (hasOwnKey ? '已配置，留空不变' : '留空沿用全局密钥') + '" autocomplete="new-password" spellcheck="false">'
     + keyBadge + clearBtn + '</div></td>'
     + '<td><div class="flex gap" style="gap:6px">'
     + '<button class="btn btn-outline btn-sm" onclick="testAIModel(this)">测试</button>'
@@ -1451,12 +1467,12 @@ function renderAIStatus() {
     body.innerHTML = taskNames.map(function(name) {
       var mode = tasks[name] || 'off';
       return '<tr><td>' + esc(labels[name] || name) + '</td><td>'
-        + '<select class="ai-task-select" id="aiTask_' + name + '">'
+        + '<select class="ai-task-select" id="aiTask_' + name + '" aria-label="' + esc(labels[name] || name) + '：状态">'
         + ['off','on'].map(function(m) {
             return '<option value="' + m + '"' + (m === mode ? ' selected' : '') + '>'
               + (m === 'off' ? '关闭' : '生效') + '</option>';
           }).join('') + '</select></td><td>'
-        + '<select class="ai-task-model" id="aiTaskModel_' + name + '" style="width:190px">'
+        + '<select class="ai-task-model" id="aiTaskModel_' + name + '" aria-label="' + esc(labels[name] || name) + '：模型" style="width:190px">'
         + _aiModelOptions(taskModels[name] || '', '跟随全局（' + (c.model || 'deepseek-flash') + '）')
         + '</select></td>'
         + '<td class="text-muted">' + _aiLastText(name) + '</td></tr>';
@@ -1834,7 +1850,7 @@ function renderAIPrompts() {
       + '<summary>' + escHtml(label)
       + '<span class="prompt-meta">' + escHtml(stateText)
       + (t.has_previous ? ' · 可回滚' : '') + '</span></summary>'
-      + '<textarea id="aiPrompt_' + escAttr(t.task) + '" spellcheck="false">'
+      + '<textarea id="aiPrompt_' + escAttr(t.task) + '" aria-label="' + escAttr(label) + ' 提示词" spellcheck="false">'
       + escHtml(t.prompt) + '</textarea>'
       + '<div class="prompt-actions">'
       + '<button class="btn btn-primary btn-sm" onclick="saveAIPrompt(\'' + t.task + '\')">保存提示词</button>'
