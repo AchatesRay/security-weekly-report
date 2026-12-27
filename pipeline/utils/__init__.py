@@ -11,6 +11,7 @@ import gzip
 import ipaddress
 import json
 import os
+import re
 from contextlib import contextmanager
 import socket
 import tempfile
@@ -280,9 +281,26 @@ def parse_datetime_utc(value) -> datetime | None:
                 except ValueError:
                     continue
         if dt is None:
+            # 回退带时分的日期（国内论坛列表常见：2026-9-28 12:26，
+            # 可能带前导符号「・」、月日不补零）
+            m = re.search(
+                r"(\d{4})[-/年](\d{1,2})[-/月](\d{1,2})日?"
+                r"(?:[ T](\d{1,2}):(\d{2})(?::(\d{2}))?)?",
+                s,
+            )
+            if m:
+                try:
+                    dt = datetime(
+                        int(m.group(1)), int(m.group(2)), int(m.group(3)),
+                        int(m.group(4) or 0), int(m.group(5) or 0),
+                        int(m.group(6) or 0),
+                    )
+                except ValueError:
+                    dt = None
+        if dt is None:
             # 回退纯日期 2026-06-22
             try:
-                dt = datetime.strptime(s[:10], "%Y-%m-%d")
+                dt = datetime.strptime(s[:10].strip(), "%Y-%m-%d")
             except ValueError:
                 return None
     else:

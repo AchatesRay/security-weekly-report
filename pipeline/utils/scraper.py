@@ -42,7 +42,8 @@ def _normalize_date_text(text: str) -> str:
     """
     if not text:
         return ""
-    t = text.strip()
+    # 列表页时间常带装饰性前导符号（如看雪「・2026-9-28 12:26」）
+    t = text.strip().lstrip("・·•∙").strip()
     if t in ("刚刚", "刚刚发布", "刚才", "just now", "Just now"):
         return datetime.now(timezone.utc).isoformat()
     m = re.search(r"(\d+)\s*(个月|分钟|小时|星期|天|日|周|月)\s*前", t)
