@@ -11,7 +11,7 @@
                           + 5.5 正文指纹去重/跨周台账（Hamming≤3、72h 窗）
   6.  keyword_filter stg2 完整评分 + 分类 + 内容类型             -> data/classified_items.json
   7.  llm_processor       TextRank 抽取式摘要                    -> data/enhanced_items.json
-  8.  translator          非中文内容 → 中文（腾讯云 TMT）          -> data/translated_items.json
+  8.  translator          非中文标题/摘要 → 中文（百度翻译）      -> data/translated_items.json
   9.  report_generator    Jinja2 渲染单份响应式 HTML 报告         -> reports/Security_Reports.html
 
 评分阈值（config/scoring_keywords.json 的 thresholds）：≥80 收录，50-79 待复核，<50 丢弃；
