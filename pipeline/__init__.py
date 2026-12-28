@@ -10,7 +10,7 @@
   5.  fulltext_extractor  短摘要文章抓取原文（原地增强，并发+SSRF 防护）
                           + 5.5 正文指纹去重/跨周台账（Hamming≤3、72h 窗）
   6.  keyword_filter stg2 完整评分 + 分类 + 内容类型             -> data/classified_items.json
-  7.  llm_processor       TextRank 抽取式摘要                    -> data/enhanced_items.json
+  7.  llm_processor       TextRank 打分 + 连续窗口抽取式摘要     -> data/enhanced_items.json
   8.  translator          非中文标题/摘要 → 中文（百度翻译）      -> data/translated_items.json
   9.  report_generator    Jinja2 渲染单份响应式 HTML 报告         -> reports/Security_Reports.html
 
