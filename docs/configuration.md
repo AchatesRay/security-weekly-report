@@ -3,7 +3,27 @@
 > 适用对象：需要修改 `config/` 文件或排查配置项的维护者。
 > 读完做什么：按字段说明修改配置；改信源/评分后按 README「改完怎么验证」跑回归。
 
-### 信源配置 (`config/source_config.yaml`)
+## 目录
+
+- [信源配置](#cfg-sources)
+- [接口与密钥](#cfg-credentials)
+- [设置概览](#cfg-settings-overview)
+- [主题分类](#cfg-categories)
+- [翻译范围](#cfg-translate-fields)
+- [翻译渠道](#cfg-translate-provider)
+- [翻译额度控制](#cfg-translate-quota)
+- [评分关键词](#cfg-scoring)
+- [收藏标签](#cfg-favorite-tags)
+- [全局设置](#cfg-global-settings)
+- [日更与滚动窗口](#cfg-rolling)
+- [摘要长度](#cfg-summary)
+- [AI 增强段](#cfg-ai)
+- [正文清洗](#cfg-cleaning)
+- [正文结构化与图片本地化](#cfg-content-images)
+- [摘要质量回归](#cfg-summary-quality)
+
+<a name="cfg-sources"></a>
+## 信源配置 (`config/source_config.yaml`)
 
 每个信源真实使用的字段（RSS / API / Scraper 通用）：
 
@@ -80,7 +100,8 @@
 > ZDI 的 `/rss/published/` 能正常抓取，但内容全是 `ZDI-xx-xxxx` 漏洞通告，
 > 按选文口径用 `title_exclude: ['^ZDI-\d{2}-\d{4}']` 在解析阶段过滤。
 
-### 接口与密钥（后台统一填写）
+<a name="cfg-credentials"></a>
+## 接口与密钥（后台统一填写）
 
 管理后台的「翻译与 API 密钥」页（翻译与可选 API）和「AI 设置」页（AI 全局与模型专属凭证）集中管理所有外部接口凭证，保存到本机
 `config/secrets.json`（gitignored、权限 600），页面只显示「已配置 / 未配置」，
@@ -101,16 +122,18 @@
 `POST /api/config/credentials/import_env`（仅返回导入了哪些字段）。
 `POST /api/config/ai_test` 可带 `{"model":"模型名"}` 测试指定模型。模型专属 Key 与全局一样只返回配置状态、不回显明文；清除后回退全局密钥。
 
-### 设置 (`config/settings.json`)
+<a name="cfg-settings-overview"></a>
+## 设置概览 (`config/settings.json`)
 
-只保存非敏感项：去重阈值与天数、翻译超时与**翻译范围**、摘要长度分档、日更滚动窗口（`report.rolling`）与保留期。**分类定义已拆到独立正本 `config/categories.json`，不再写在这里。**
+只保存非敏感项：去重阈值与天数、翻译超时与**翻译范围**、摘要长度分档、日更滚动窗口（`report.rolling`）、质量与权威分级（`quality`）、抓取并发与缓存（`fetch`）、全文回退（`fulltext`）、图片本地化（`images`）、输出预压缩（`output`）及 AI 增强（`ai`，见「AI 增强段」）。**分类定义已拆到独立正本 `config/categories.json`，不再写在这里。**
 
 > **密钥一律不写入此文件。** 百度 / DeepSeek / Semantic Scholar /
 > GitHub 的密钥在后台「翻译与 API 密钥」页填写，写入 `config/secrets.json`；
 > 模型专属 Key 也存于 `secrets.json` 的 `ai_model_keys`，不写 settings。
 > 也兼容 `.env` 环境变量。后台保存设置时会按白名单裁剪字段，未声明的键会被直接丢弃。
 
-### 主题分类 (`config/categories.json`)
+<a name="cfg-categories"></a>
+## 主题分类 (`config/categories.json`)
 
 分类的**唯一正本**，评分、报告、后台排序都从这里派生：
 
@@ -126,7 +149,8 @@
 新增/重命名分类时同步改这一处；`settings.json` 的 `category_order` 与
 `scoring_keywords.json` 的 `categories` 已删除，不要再加回去。
 
-### 翻译范围 (`config/settings.json` 的 `translate.fields`)
+<a name="cfg-translate-fields"></a>
+## 翻译范围 (`config/settings.json` 的 `translate.fields`)
 
 默认 `["title", "ai_summary"]` —— 只翻译**标题**与报告「摘要」栏显示的抽取式摘要，
 **正文（`full_body` / 被全文替换后的 `summary`）保持原文**。可选值：
@@ -145,7 +169,8 @@
 > 这类中英混排标题会被送翻，接口识别出 zh→zh 后原样返回，反而被标成
 > “翻译失败”。真原样返回时也按“原文已是中文”处理，并写入缓存不再白调。
 
-### 翻译渠道 (`config/settings.json` 的 `translate.provider`)
+<a name="cfg-translate-provider"></a>
+## 翻译渠道 (`config/settings.json` 的 `translate.provider`)
 
 系统仅保留百度翻译开放平台作为唯一渠道（腾讯云 TMT 接口已失效并整体移除）：
 `translate.provider` 只接受 `baidu`，旧配置里的 `tencent` 会自动归一为 `baidu`。
@@ -157,7 +182,8 @@
 > 本项目每周新增约 3 万字符（含复核条目），**标准版 5 万字符只够一周多**，
 > 请务必实名升级高级版。译文缓存键带 `baidu:` 前缀，历史百度译文继续命中。
 
-### 翻译额度控制 (`config/settings.json` 的 `translate` 段)
+<a name="cfg-translate-quota"></a>
+## 翻译额度控制 (`config/settings.json` 的 `translate` 段)
 
 翻译按字符计费（百度翻译标准版 5 万字符/月，升级高级版后 100 万字符/月，超出按平台价目计费），
 四个开关用来避免额度被白白消耗：
@@ -178,7 +204,8 @@
 > 本次消耗字符 `chars_used`、估算花费 `estimated_cost_yuan`、缓存命中数
 > `cache_hits` 与跳过条数 `skipped_not_displayed`。
 
-### 评分关键词 (`config/scoring_keywords.json`)
+<a name="cfg-scoring"></a>
+## 评分关键词 (`config/scoring_keywords.json`)
 
 顶层分为三档词表（`strong` / `medium` / `weak`），每档为 `{"weight": 分值, "keywords": [...]}`：
 
@@ -205,7 +232,8 @@
 
 同文件还包含 `pairing_rules`（中/弱词梯度系数）、`category_weights`、`content_type_weights`、`content_types`、`position_multipliers`、`thresholds`、`content_caps`、`negative_filters`、`ambiguity_rules`、`commercial_filters` 等配置。改词表后必须跑 `scripts/scoring_golden_test.py` 与 `scripts/classification_regression.py`。
 
-### 收藏标签 (`config/favorite_tags.json`)
+<a name="cfg-favorite-tags"></a>
+## 收藏标签 (`config/favorite_tags.json`)
 
 控制收藏时自动生成的标签，改完无需重启服务（每次收藏时读取）：
 
@@ -217,7 +245,8 @@
 
 用户手动编辑过的标签优先于自动标签，系统不会在后续收藏或重跑时覆盖。
 
-### 全局设置 (`config/settings.json`)
+<a name="cfg-global-settings"></a>
+## 全局设置 (`config/settings.json`)
 
 ```json
 {
@@ -288,11 +317,18 @@
     "concurrency": 8,                  // 下载并发；同一主机连续失败 3 张后本轮熔断，
                                        //   失败主机记入 data/state/image_host_failures.json（7 天）
     "retention_days": 14               // 本地图片保留天数（同时也是 retention 命令的默认值）
+  },
+  "output": {
+    "precompress": false              // 是否另写 .gz 预压缩副本（默认关；由 Caddy 传输层压缩）
   }
 }
 ```
 
-### 日更与滚动窗口 (`config/settings.json` 的 `report.rolling` 段)
+> `quality.source_tiers`：权威等级优先取 `overrides[源名]`，其次取 `source_config.yaml` 的逐源 `tier`，再按 `default_by_group[group]` 取默认档，都未命中按 `B`；等级经 `authority_multipliers` 换算成倍率（缺省 `1.0`）。
+> `output.precompress=true` 时报告同时写 `.gz` 预压缩；当前配置为 `false`，关闭时服务端只认比原文件新的 `.gz`。
+
+<a name="cfg-rolling"></a>
+## 日更与滚动窗口 (`config/settings.json` 的 `report.rolling` 段)
 
 每天 08:00 跑一次管道，但报告内容不是“当天抓到的条目”，而是**近 `window_days` 天的累加结果**：
 
@@ -321,7 +357,8 @@
 - **收藏快照（`data/favorites/`）永久保留**，不受清理影响；
 - 回滚：`report.rolling.enabled=false` + 调度改回每周一次（已删数据不可恢复，回滚前先备份）。
 
-### 摘要长度 (`config/settings.json` 的 `summary` 段)
+<a name="cfg-summary"></a>
+## 摘要长度 (`config/settings.json` 的 `summary` 段)
 
 报告「摘要」栏由 `pipeline/steps/llm_processor.py` 生成，长度与分档在这里调整：
 
@@ -335,15 +372,16 @@
 > 该项没有后台界面控件，直接改 `config/settings.json`；后台保存设置时会**原样保留**
 > 这段配置（不会被抹掉）。生成摘要时会把实际生效的上限打印在运行日志里。
 >
-> 每条摘要还会写入来源标记 `ai_summary_kind`：`extractive`（自动提炼）、
-> `fallback`（原文节选，例如原文只有寥寥几句）、`empty`（无可用文本）。
-> 报告「摘要」栏右上角据此显示「自动提炼 / 原文节选」，读者不必猜这段是改写还是摘抄。
+> 每条摘要还会写入来源标记 `ai_summary_kind`：`ai_rewrite`（AI 重写，报告显示「AI 提炼」）、
+> `extractive`（自动提炼）、`fallback`（原文节选，例如原文只有寥寥几句）、`empty`（无可用文本）。
+> 报告「摘要」栏右上角据此显示「AI 提炼 / 自动提炼 / 原文节选」，读者不必猜这段是改写还是摘抄。
 
-### AI 增强段 (`config/settings.json` 的 `ai` 段)
+<a name="cfg-ai"></a>
+## AI 增强段 (`config/settings.json` 的 `ai` 段)
 
 | 配置项 | 默认值 | 说明 |
 |---|---|---|
-| `enabled` | `false` | 总开关；关闭时不产生任何 AI 调用 |
+| `enabled` | `false` | 总开关；关闭时不产生任何 AI 调用。代码默认 `false`；仓库入库的 `config/settings.json` 示例已设为 `true`，线上以实际运行配置为准 |
 | `provider` / `model` | `deepseek` / `deepseek-flash` | 全局默认协议（`deepseek` 原生 / `openai` 兼容）与默认模型名 |
 | `models` | `[]` | 模型清单：每项 `{name, label?, provider?, base_url?}`；后台「AI 设置 → 模型列表」维护，单模型可覆盖协议/地址；专属 Key 存 `secrets.json` 的 `ai_model_keys` |
 | `task_models` | `{}` | 按任务覆盖模型名（summary/digest/review/category/quality/dedup），从 `models` 选择；留空回退全局 `model`；模型（自定义路由时含协议/地址）进缓存键与账本 |
@@ -372,7 +410,8 @@
 
 翻译本期不接 AI：`pipeline/steps/translator.py` 仅保留百度渠道，`ai.tasks` 中没有翻译项。
 
-### 正文清洗（步骤 5，`pipeline/steps/fulltext_extractor.py`）
+<a name="cfg-cleaning"></a>
+## 正文清洗（步骤 5，`pipeline/steps/fulltext_extractor.py`）
 
 摘要不足 300 字的文章会去抓原始网页，从导航/广告/评论框里认出真正的正文。清洗结果
 直接决定**报告右栏「正文」栏读者看到的内容**，同时也是自动摘要的输入。规则：
@@ -391,19 +430,23 @@
 > 误删正文的风险在上升。注意面包屑删除后个别条目的**分类**可能变化（评分不受影响）：
 > 实测 163 条中 1 条因此从「① AI/LLM 安全」落到「④ 政策法规与标准框架」。
 
-**改清洗逻辑后怎么做回归**（工作脚本在 `Output/文章清洗优化/Temp/`，gitignored）：
+**改清洗逻辑后怎么做回归**：
 
 ```bash
-python Output/文章清洗优化/Temp/cache_html.py          # 1. 把真实页面缓存为固定基准
-python Output/文章清洗优化/Temp/compare.py --old <改动前的备份>   # 2. 噪音行/行长/耗时
-python Output/文章清洗优化/Temp/diff2.py 0 1 2 ...     # 3. 逐行核对被删内容有没有误伤正文
-python Output/文章清洗优化/Temp/scoring_regression.py  # 4. 同一份 HTML 下评分与收录判定 A/B
+python -m unittest tests.test_fulltext_extract -v   # 1. 正文定位/块级换行/注释与侧栏契约
+python scripts/scoring_golden_test.py               # 2. 评分决策与顺序未回归
+python scripts/classification_regression.py         # 3. 分类 50 条冻结样本未回归
 ```
 
-第 3 步必须**逐行看**"旧版有、新版没有"的内容，确认删掉的都是导航/相关文章/作者简介/
-聚合器元信息；第 4 步必须确认**没有条目被移出「收录」**。
+涉及真实页面抽取效果时，再做人工 A/B（样例与临时脚本放 `Output/`，不入库）：
 
-### 正文结构化与图片本地化（步骤 5 / 9）
+1. **固定基准**：抓取 5–10 个代表性页面（含 WordPress 侧栏、论坛、公众号转码页），把同一份 HTML 保存为本地基准，确保改动前后输入完全一致。
+2. **对比噪音/耗时**：用改动前、后两版 `pipeline.steps.fulltext_extractor` 分别处理同一批基准 HTML，记录每页输出字数、行数、耗时与噪音命中（导航/相关文章/作者简介/聚合器元信息）。
+3. **逐行核对**：对同一页做逐行 diff，确认「旧版有、新版没有」的每一条都是模板噪音而非正文，并抽 3 篇以上检查段落没有被切碎。
+4. **确认无收录移出**：用同一批条目跑 `scripts/scoring_golden_test.py` 与 `scripts/classification_regression.py`，确认没有条目从「收录」掉出。
+
+<a name="cfg-content-images"></a>
+## 正文结构化与图片本地化（步骤 5 / 9）
 
 报告详情页原先只展示纯文本：标题层级、列表、代码块、表格在抽取阶段就丢了，图片也不存在，
 模板只能按句号硬分段，读者看到的是“排版碎、没图”的正文。现在改为：
@@ -426,7 +469,8 @@ python Output/文章清洗优化/Temp/scoring_regression.py  # 4. 同一份 HTML
 - 移动端同样渲染结构化正文，表格在小屏可横向滚动。
 - 图片目录与 `item_id`（规范化 URL 的 sha1 前 16 位）绑定，同一篇文章重跑不会重复下载。
 
-### 摘要质量回归（`scripts/summary_quality_report.py`）
+<a name="cfg-summary-quality"></a>
+## 摘要质量回归（`scripts/summary_quality_report.py`）
 
 改动摘要逻辑后，用最近一次真实运行的产物做前后对比（**不要只看总数，要逐条看**）：
 
