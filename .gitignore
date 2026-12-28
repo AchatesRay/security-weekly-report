@@ -4,6 +4,7 @@ data/
 reports/
 .env
 .env.*
+!.env.example
 *.env
 .worktrees/
 .claude/
