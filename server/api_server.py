@@ -3,9 +3,10 @@
 """公网收藏/标注 API 服务（生产 8093）。
 
 只暴露：
-  * ``/bookmarks``
+  * ``/bookmarks`` 与 ``/favicon.ico``
   * ``/api/favorites*``（含图片与导出）
   * ``/api/annotations*``（含导出）
+  * ``/api/ai_feedback``（只追加反馈）
 
 配置编辑、管道触发、报告静态文件仍由 ``config_server.py`` 在本机使用；
 两者共用同一套存储、认证与同源写保护实现，避免复制业务逻辑。
@@ -55,7 +56,7 @@ def main():
     server = PublicAPIServer((args.host, args.port), PublicAPIHandler)
     print(f"[API] 监听地址: {args.host}:{args.port}")
     print(f"[API] 项目目录: {base._PROJECT_DIR}")
-    print("[API] 路由: /bookmarks, /api/favorites*, /api/annotations*")
+    print("[API] 路由: /bookmarks, /favicon.ico, /api/favorites*, /api/annotations*, /api/ai_feedback")
     try:
         server.serve_forever()
     except KeyboardInterrupt:

@@ -97,12 +97,12 @@
 | POST | `/api/annotations` | 新增标注（`accept` / `reject` / `clear`） |
 | GET | `/api/annotations/export?month=YYYY-MM` | 导出 JSONL（缺省导出全部月份） |
 
-全部走后台现有的 Basic Auth；写接口还要求同源 + `X-Requested-With` 头，
-与收藏接口一致，阻断跨站伪造请求。
+本机后台（`config_server.py` 默认 8090）走 Basic Auth；线上 8093 服务的认证由 Caddy + hub-auth
+前置完成，`cybersec-favorites.service` 显式清空了 Basic Auth，代码回退为 `local` 标注人。
+两种部署下写接口都要求同源 + `X-Requested-With` 头，与收藏接口一致，阻断跨站伪造请求。
 
-> **标注人恒为 `local`**（单用户部署，2026-11-14 确认）：线上认证由 Caddy + hub-auth 前置完成，
-> `cybersec-favorites.service` 显式清空了 Basic Auth，代码因此回退到 `local`。多人协作前
-> 需要由反代透传用户名，否则归属不可用——目前按单用户设计，不做这件事。
+> **标注人恒为 `local`**（单用户部署，2026-11-14 确认）：多人协作前需要由反代透传用户名，
+> 否则归属不可用——目前按单用户设计，不做这件事。
 
 > 反代场景：若 POST 返回 403「拒绝跨站请求」，是 `Origin` 带端口而 `Host` 未带端口。
 > 与收藏接口同样的处理——Caddy 需 `header_up Host {hostport}`。
