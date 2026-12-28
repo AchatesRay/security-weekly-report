@@ -216,7 +216,7 @@ svg{display:block}
 .filter-inner{display:flex;flex-direction:column;align-items:stretch;gap:9px;padding:9px 14px}
 .search-wrap{position:relative;display:flex;flex-direction:column;gap:5px;min-width:0}
 .search-box{display:flex;align-items:center;gap:6px;background:var(--paper-2);border:1px solid transparent;border-radius:8px;padding:5px 9px;transition:border-color .18s var(--ease),background .18s var(--ease)}
-.search-box:focus-within{border-color:rgba(var(--accent-rgb),.48);background:var(--paper)}
+.search-box:focus-within{border-color:var(--accent);background:var(--paper);outline:2px solid var(--accent);outline-offset:1px}
 .search-ico{color:var(--faint);font-size:13px;flex:0 0 auto;line-height:1}
 #searchInput{flex:1;min-width:0;border:0;background:none;outline:none;font:inherit;font-size:12px;color:var(--ink);padding:0;-webkit-appearance:none;appearance:none}
 #searchInput::-webkit-search-cancel-button{display:none}
@@ -2329,6 +2329,22 @@ BRIEF.items = _allItems;
     }
     var open = document.body.classList.contains('reader-open');
     if (open) {
+      if (e.key === 'Tab') {
+        // 焦点陷阱：移动阅读层打开时 Tab 只在层内循环
+        var _rd = $('#reader');
+        if (_rd) {
+          var _f = Array.prototype.slice.call(_rd.querySelectorAll('a[href],button:not([disabled]),input:not([disabled]),select:not([disabled]),textarea:not([disabled]),[tabindex]:not([tabindex="-1"])'))
+            .filter(function(el){ return el.getClientRects().length > 0; });
+          if (!_f.length) { e.preventDefault(); }
+          else {
+            var _first = _f[0], _last = _f[_f.length - 1], _act = document.activeElement;
+            if (!_rd.contains(_act)) { e.preventDefault(); _first.focus(); }
+            else if (e.shiftKey && _act === _first) { e.preventDefault(); _last.focus(); }
+            else if (!e.shiftKey && _act === _last) { e.preventDefault(); _first.focus(); }
+          }
+        }
+        return;
+      }
       if (e.key === 'Escape') { e.preventDefault(); requestCloseReader(); }
       else if (e.key === 'ArrowRight') { e.preventDefault(); navArticle(1); }
       else if (e.key === 'ArrowLeft') { e.preventDefault(); navArticle(-1); }
